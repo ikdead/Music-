@@ -14,6 +14,7 @@ import {
   Clock,
   Disc3,
   AlertCircle,
+  Shuffle,
 } from 'lucide-react';
 import type {
   MusicTrack,
@@ -35,6 +36,8 @@ import { AlbumModal } from './components/AlbumModal';
 import { PlaylistPickerModal } from './components/PlaylistPickerModal';
 import { YouTubeAudioEngine, type AudioEngineHandle } from './components/YouTubeAudioEngine';
 import { MobileLiquidNav } from './components/MobileLiquidNav';
+import { QuickPicksSection } from './components/QuickPicksSection';
+import { MusicCardShelf } from './components/MusicCardShelf';
 
 const BACKDROP_URL = '/src/assets/images/pearl_glass_backdrop_1798658198563.jpg';
 
@@ -46,7 +49,14 @@ const STORAGE_KEYS = {
   volume: 'clair_volume_v1',
 };
 
-const QUICK_SEARCHES = ['Daft Punk', 'Khruangbin', 'Nujabes', 'Bonobo', 'Tycho', 'Men I Trust'];
+const QUICK_SEARCHES = [
+  'Arijit Singh',
+  'Punjabi hits',
+  'Anirudh',
+  'Drift phonk',
+  'Brazilian phonk',
+  'Kordhell',
+];
 const FILTER_OPTIONS: Array<{ value: SearchFilter; label: string }> = [
   { value: 'all', label: 'All' },
   { value: 'song', label: 'Songs' },
@@ -414,6 +424,20 @@ export default function App() {
 
   const heroTrack = homeData?.featured?.[0] || homeData?.trending?.[0] || null;
   const heroQueue = homeData?.featured || homeData?.trending || [];
+  const quickPickTracks = useMemo(() => {
+    if (!homeData) return [];
+    const mixed: MusicTrack[] = [];
+    const a = homeData.indianMusic || [];
+    const b = homeData.phonk || [];
+    const c = homeData.trending || [];
+    const maxLen = Math.max(a.length, b.length, c.length);
+    for (let i = 0; i < maxLen; i += 1) {
+      if (a[i]) mixed.push(a[i]);
+      if (b[i]) mixed.push(b[i]);
+      if (c[i]) mixed.push(c[i]);
+    }
+    return dedupeTracks(mixed);
+  }, [homeData]);
 
   const handleEngineError = useCallback(
     (code: number) => {
@@ -470,6 +494,7 @@ export default function App() {
       {/* Hidden or docked YouTube Music audio/video playback engine */}
       <YouTubeAudioEngine
         videoId={currentTrack?.id || null}
+        title={currentTrack?.title}
         isPlaying={isPlaying}
         volume={volume}
         muted={muted}
@@ -485,6 +510,7 @@ export default function App() {
         }}
         onEnded={handleNext}
         onError={handleEngineError}
+        onCloseVideo={() => setShowVideo(false)}
       />
 
       {/* Top Bar Contract: 3 clean zones (Brand — Nav — Single Action) */}
@@ -659,6 +685,122 @@ export default function App() {
                   </div>
                 </LiquidSurface>
               ) : null}
+
+              {/* Liquid-Touch Quick Picks Shelf */}
+              {quickPickTracks.length > 0 && (
+                <QuickPicksSection
+                  tracks={quickPickTracks}
+                  currentTrackId={currentTrack?.id || null}
+                  isPlaying={isPlaying}
+                  likedIds={likedIds}
+                  onPlayTrack={(t, q) => playTrack(t, q)}
+                  onToggleLike={handleToggleLike}
+                  onPlayAll={() => {
+                    if (quickPickTracks[0]) {
+                      setShuffle(false);
+                      playTrack(quickPickTracks[0], quickPickTracks);
+                    }
+                  }}
+                  onShufflePlay={() => {
+                    if (quickPickTracks.length === 0) return;
+                    const randomIdx = Math.floor(Math.random() * quickPickTracks.length);
+                    setShuffle(true);
+                    playTrack(quickPickTracks[randomIdx], quickPickTracks);
+                  }}
+                />
+              )}
+
+              {/* Indian Music Shelf */}
+              {homeData && homeData.indianMusic && homeData.indianMusic.length > 0 && (
+                <section aria-label="Indian music">
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-[12px] font-medium text-slate-500 dark:text-slate-400">
+                        Hindi and Punjabi hits
+                      </p>
+                      <h2 className="font-display text-xl font-semibold tracking-tight text-slate-900 dark:text-white md:text-2xl">
+                        Indian music
+                      </h2>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <motion.button
+                        whileTap={{ scale: 0.93 }}
+                        type="button"
+                        onClick={() => {
+                          const list = homeData.indianMusic;
+                          if (!list.length) return;
+                          const idx = Math.floor(Math.random() * list.length);
+                          setShuffle(true);
+                          playTrack(list[idx], list);
+                        }}
+                        className="liquid-glass-subtle inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium text-slate-800 whitespace-nowrap shrink-0 transition-colors hover:bg-white/60 dark:text-slate-100 dark:hover:bg-white/10"
+                        aria-label="Shuffle Indian music"
+                      >
+                        <Shuffle className="h-3.5 w-3.5" aria-hidden="true" />
+                        Shuffle
+                      </motion.button>
+                      <motion.button
+                        whileTap={{ scale: 0.93 }}
+                        type="button"
+                        onClick={() => {
+                          if (homeData.indianMusic[0]) {
+                            setShuffle(false);
+                            playTrack(homeData.indianMusic[0], homeData.indianMusic);
+                          }
+                        }}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-full bg-slate-900 px-4 text-[13px] font-medium text-white whitespace-nowrap shrink-0 transition-transform hover:scale-[1.02] dark:bg-white dark:text-slate-950"
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                        Play all
+                      </motion.button>
+                    </div>
+                  </div>
+                  <div className="liquid-glass rounded-[26px] p-2 sm:p-3">
+                    <div className="grid grid-cols-1 gap-0.5 lg:grid-cols-2 lg:gap-x-4">
+                      {homeData.indianMusic.slice(0, 10).map((track, idx) => (
+                        <TrackRow
+                          key={track.id}
+                          track={track}
+                          index={idx}
+                          isCurrent={currentTrack?.id === track.id}
+                          isPlaying={isPlaying}
+                          isLiked={likedIds.has(track.id)}
+                          onPlay={() => playTrack(track, homeData.indianMusic)}
+                          onToggleLike={() => handleToggleLike(track)}
+                          onAddToPlaylist={() => setPlaylistTargetTrack(track)}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {/* Phonk HD Card Shelf */}
+              {homeData && homeData.phonk && homeData.phonk.length > 0 && (
+                <MusicCardShelf
+                  eyebrow="Drift and Brazilian phonk"
+                  title="Phonk"
+                  tracks={homeData.phonk}
+                  currentTrackId={currentTrack?.id || null}
+                  isPlaying={isPlaying}
+                  likedIds={likedIds}
+                  onPlayTrack={(t, q) => playTrack(t, q)}
+                  onToggleLike={handleToggleLike}
+                  onPlayAll={() => {
+                    if (homeData.phonk[0]) {
+                      setShuffle(false);
+                      playTrack(homeData.phonk[0], homeData.phonk);
+                    }
+                  }}
+                  onShufflePlay={() => {
+                    const list = homeData.phonk;
+                    if (!list.length) return;
+                    const idx = Math.floor(Math.random() * list.length);
+                    setShuffle(true);
+                    playTrack(list[idx], list);
+                  }}
+                />
+              )}
 
               {/* New Albums & Singles Shelf */}
               {homeData && homeData.newAlbums.length > 0 && (

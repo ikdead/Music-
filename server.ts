@@ -122,12 +122,24 @@ function normalizeTrack(raw: Record<string, unknown>, fallbackKind: 'song' | 'vi
       : [];
 
   let artists: string[] = rawArtists
-    .map((a) => extractText(a))
+    .map((a) =>
+      extractText(a)
+        .replace(/[\x00-\x1f\x7f]/g, '')
+        .replace(/^[,&•·\-\s]+|[,&•·\-\s]+$/g, '')
+        .trim()
+    )
     .filter((name) => Boolean(name));
 
   const subtitleText = extractText(raw.subtitle);
   if (artists.length === 0 && subtitleText) {
     const parts = subtitleText.split(/[•·]/).map((p) => p.trim()).filter(Boolean);
+    if (parts.length > 0 && !/views$/i.test(parts[0])) {
+      artists = [parts[0]];
+    }
+  }
+  const bylineText = extractText(raw.long_byline) || extractText(raw.short_byline);
+  if (artists.length === 0 && bylineText) {
+    const parts = bylineText.split(/[•·]/).map((p) => p.trim()).filter(Boolean);
     if (parts.length > 0 && !/views$/i.test(parts[0])) {
       artists = [parts[0]];
     }
@@ -233,15 +245,44 @@ function extractShelfContents(sec: Record<string, unknown>): Array<Record<string
   return Array.isArray(sec.contents) ? (sec.contents as Array<Record<string, unknown>>) : [];
 }
 
+function pickCuratedSingles(rawGroups: Array<Array<Record<string, unknown>>>, limit = 12): MusicTrack[] {
+  const normalizedGroups = rawGroups.map((group) =>
+    dedupeTracks(
+      group
+        .map((item) => normalizeTrack(item, 'song'))
+        .filter((item): item is MusicTrack => Boolean(item))
+    )
+  );
+
+  // Interleave groups so the shelf mixes languages/sub-genres evenly
+  const mixed: MusicTrack[] = [];
+  const maxLen = Math.max(0, ...normalizedGroups.map((g) => g.length));
+  for (let i = 0; i < maxLen; i += 1) {
+    for (const group of normalizedGroups) {
+      if (group[i]) mixed.push(group[i]);
+    }
+  }
+
+  const deduped = dedupeTracks(mixed);
+  const singles = deduped.filter((t) => t.durationSeconds > 60 && t.durationSeconds <= 480);
+  const rest = deduped.filter((t) => !(t.durationSeconds > 60 && t.durationSeconds <= 480));
+  return [...singles, ...rest].slice(0, limit);
+}
+
 async function fetchHomeData(): Promise<MusicHomeData> {
   const cached = getCached<MusicHomeData>('home');
   if (cached) return cached;
 
   const yt = await getInnerTube();
-  const [explore, curatedSearch] = await Promise.all([
-    yt.music.getExplore().catch(() => null),
-    yt.music.search('Khruangbin', { type: 'song' }).catch(() => null),
-  ]);
+  const [explore, hindiRes, punjabiRes, driftPhonkRes, brazilPhonkRes, curatedSearch] =
+    await Promise.all([
+      yt.music.getExplore().catch(() => null),
+      yt.music.search('top hindi bollywood hit songs', { type: 'song' }).catch(() => null),
+      yt.music.search('trending punjabi hit songs', { type: 'song' }).catch(() => null),
+      yt.music.search('best drift phonk songs', { type: 'song' }).catch(() => null),
+      yt.music.search('viral brazilian phonk', { type: 'song' }).catch(() => null),
+      yt.music.search('Khruangbin', { type: 'song' }).catch(() => null),
+    ]);
 
   let newAlbums: MusicAlbum[] = [];
   let trending: MusicTrack[] = [];
@@ -274,23 +315,46 @@ async function fetchHomeData(): Promise<MusicHomeData> {
     }
   }
 
-  const featuredAll = Array.isArray(curatedSearch?.songs?.contents)
-    ? dedupeTracks(
-        (curatedSearch!.songs!.contents as unknown as Array<Record<string, unknown>>)
-          .map((item) => normalizeTrack(item, 'song'))
-          .filter((item): item is MusicTrack => Boolean(item))
+  const indianMusic = pickCuratedSingles(
+    [
+      (hindiRes?.songs?.contents ?? []) as unknown as Array<Record<string, unknown>>,
+      (punjabiRes?.songs?.contents ?? []) as unknown as Array<Record<string, unknown>>,
+    ],
+    12
+  );
+
+  const phonk = pickCuratedSingles(
+    [
+      (driftPhonkRes?.songs?.contents ?? []) as unknown as Array<Record<string, unknown>>,
+      (brazilPhonkRes?.songs?.contents ?? []) as unknown as Array<Record<string, unknown>>,
+    ],
+    12
+  );
+
+  const fallbackFeatured = Array.isArray(curatedSearch?.songs?.contents)
+    ? pickCuratedSingles(
+        [(curatedSearch!.songs!.contents as unknown as Array<Record<string, unknown>>)],
+        10
       )
     : [];
 
-  const singlesFirst = [
-    ...featuredAll.filter((t) => t.durationSeconds > 90 && t.durationSeconds <= 480),
-    ...featuredAll.filter((t) => !(t.durationSeconds > 90 && t.durationSeconds <= 480)),
-  ];
-
-  const featured = singlesFirst.length > 0 ? singlesFirst.slice(0, 10) : trending.slice(0, 8);
+  const featured =
+    indianMusic.length > 0 || phonk.length > 0
+      ? dedupeTracks([
+          ...(indianMusic.slice(0, 1)),
+          ...(phonk.slice(0, 1)),
+          ...indianMusic.slice(1, 5),
+          ...phonk.slice(1, 5),
+          ...fallbackFeatured,
+        ]).slice(0, 10)
+      : fallbackFeatured.length > 0
+        ? fallbackFeatured
+        : trending.slice(0, 8);
 
   const payload: MusicHomeData = {
     featured,
+    indianMusic,
+    phonk,
     newAlbums,
     trending: trending.length > 0 ? trending : featured,
     newVideos,
@@ -488,6 +552,74 @@ app.get('/api/ytmusic/upnext/:videoId', async (req, res) => {
   }
 });
 
+async function fetchLrcLibLyrics(params: {
+  title: string;
+  artist: string;
+  duration: number;
+}): Promise<{ lyrics: string | null; syncedLyrics: string | null; source?: string } | null> {
+  const { title, artist, duration } = params;
+  if (!title) return null;
+  const cleanTitle = title.replace(/\s*\((?:official|audio|video|lyric|music video|feat\.|ft\.|remaster)[^)]*\)/gi, '').trim() || title;
+  const rawArtist = artist.split(/[,&]|feat\./i)[0]?.trim() || '';
+  const primaryArtist = /^unknown artist$/i.test(rawArtist) ? '' : rawArtist;
+  const headers = { 'User-Agent': 'ClairMusicPlayer/1.0 (https://github.com/clair-music)' };
+
+  const pickBest = (item: Record<string, unknown> | null) => {
+    if (!item) return null;
+    const synced = typeof item.syncedLyrics === 'string' && item.syncedLyrics.trim() ? item.syncedLyrics.trim() : null;
+    const plain = typeof item.plainLyrics === 'string' && item.plainLyrics.trim() ? item.plainLyrics.trim() : null;
+    if (!synced && !plain) return null;
+    return {
+      lyrics: plain,
+      syncedLyrics: synced,
+      source: 'Synced lyrics via LRCLIB',
+    };
+  };
+
+  try {
+    const getUrl = new URL('https://lrclib.net/api/get');
+    getUrl.searchParams.set('track_name', cleanTitle);
+    if (primaryArtist) getUrl.searchParams.set('artist_name', primaryArtist);
+    if (duration > 10 && duration < 3600) getUrl.searchParams.set('duration', String(Math.round(duration)));
+
+    const getRes = await fetch(getUrl.toString(), { headers, signal: AbortSignal.timeout(3500) });
+    if (getRes.ok) {
+      const json = (await getRes.json()) as Record<string, unknown>;
+      const direct = pickBest(json);
+      if (direct?.syncedLyrics) return direct;
+    }
+  } catch {
+    // Fall through to LRCLIB search
+  }
+
+  try {
+    const searchUrl = new URL('https://lrclib.net/api/search');
+    searchUrl.searchParams.set('track_name', cleanTitle);
+    if (primaryArtist) searchUrl.searchParams.set('artist_name', primaryArtist);
+
+    const searchRes = await fetch(searchUrl.toString(), { headers, signal: AbortSignal.timeout(3500) });
+    if (searchRes.ok) {
+      const list = (await searchRes.json()) as Array<Record<string, unknown>>;
+      if (Array.isArray(list) && list.length > 0) {
+        const syncedMatch =
+          list.find((item) => {
+            if (typeof item.syncedLyrics !== 'string' || !item.syncedLyrics.trim()) return false;
+            if (duration > 10 && typeof item.duration === 'number') {
+              return Math.abs(item.duration - duration) <= 8;
+            }
+            return true;
+          }) ||
+          list.find((item) => typeof item.syncedLyrics === 'string' && item.syncedLyrics.trim()) ||
+          list[0];
+        return pickBest(syncedMatch);
+      }
+    }
+  } catch {
+    // Ignore and fall back to InnerTube
+  }
+  return null;
+}
+
 app.get('/api/ytmusic/lyrics/:videoId', async (req, res) => {
   const { videoId } = req.params;
   if (!isValidVideoId(videoId)) {
@@ -495,23 +627,35 @@ app.get('/api/ytmusic/lyrics/:videoId', async (req, res) => {
     return;
   }
 
-  const cacheKey = `lyrics:${videoId}`;
-  const cached = getCached<{ lyrics: string | null; source?: string }>(cacheKey);
+  const title = typeof req.query.title === 'string' ? req.query.title.trim().slice(0, 140) : '';
+  const artist = typeof req.query.artist === 'string' ? req.query.artist.trim().slice(0, 120) : '';
+  const durationRaw = typeof req.query.duration === 'string' ? Number.parseFloat(req.query.duration) : 0;
+  const duration = Number.isFinite(durationRaw) && durationRaw > 0 ? durationRaw : 0;
+
+  const cacheKey = `lyrics:${videoId}:${title.toLowerCase()}`;
+  const cached = getCached<{ lyrics: string | null; syncedLyrics: string | null; source?: string }>(cacheKey);
   if (cached) {
     res.json(cached);
     return;
   }
 
   try {
+    const lrcResult = title ? await fetchLrcLibLyrics({ title, artist, duration }) : null;
+    if (lrcResult && (lrcResult.syncedLyrics || lrcResult.lyrics)) {
+      setCached(cacheKey, lrcResult, 15 * 60 * 1000);
+      res.json(lrcResult);
+      return;
+    }
+
     const yt = await getInnerTube();
     const data = await yt.music.getLyrics(videoId);
     const rawLyrics = data?.description?.text?.trim() || null;
     const footer = data?.footer?.text?.trim() || undefined;
-    const payload = { lyrics: rawLyrics, source: footer };
+    const payload = { lyrics: rawLyrics, syncedLyrics: null, source: footer };
     setCached(cacheKey, payload, 10 * 60 * 1000);
     res.json(payload);
   } catch {
-    res.json({ lyrics: null });
+    res.json({ lyrics: null, syncedLyrics: null });
   }
 });
 

@@ -9,6 +9,9 @@ import {
   isValidVideoId,
   isSafeImageUrl,
   dedupeTracks,
+  parseLrcLyrics,
+  getActiveLyricIndex,
+  getLyricLineProgress,
 } from './musicHelpers';
 import type { MusicTrack } from '../types/music';
 
@@ -111,3 +114,31 @@ test('dedupes tracks while preserving original order', () => {
     ['a', 'b', 'c']
   );
 });
+
+test('parses LRC timestamps and resolves active synced lyric line and progress', () => {
+  const sampleLrc = [
+    '[00:10.50] First line',
+    '[00:15.200] Second line',
+    '[00:19.00] ',
+    '[00:22.00] ',
+    '[00:24.00] Third line',
+  ].join('\n');
+
+  const lines = parseLrcLyrics(sampleLrc);
+  assert.equal(lines.length, 4);
+  assert.equal(lines[0].text, 'First line');
+  assert.equal(Math.round(lines[0].time * 100), 1050);
+  assert.equal(lines[2].text, '');
+  assert.equal(lines[3].text, 'Third line');
+
+  assert.equal(getActiveLyricIndex(lines, 5), -1);
+  assert.equal(getActiveLyricIndex(lines, 10.6), 0);
+  assert.equal(getActiveLyricIndex(lines, 15.1), 1);
+  assert.equal(getActiveLyricIndex(lines, 30), 3);
+
+  const midProgress = getLyricLineProgress(lines, 0, 12.85);
+  assert.ok(midProgress > 0.45 && midProgress < 0.55);
+  assert.equal(getLyricLineProgress(lines, 0, 9), 0);
+  assert.equal(getLyricLineProgress(lines, 0, 20), 1);
+});
+

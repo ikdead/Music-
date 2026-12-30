@@ -45,6 +45,8 @@ export interface MusicArtist {
 
 export interface MusicHomeData {
   featured: MusicTrack[];
+  indianMusic: MusicTrack[];
+  phonk: MusicTrack[];
   newAlbums: MusicAlbum[];
   trending: MusicTrack[];
   newVideos: MusicTrack[];
@@ -73,8 +75,14 @@ export interface AlbumDetailData {
   tracks: MusicTrack[];
 }
 
+export interface LyricLine {
+  time: number;
+  text: string;
+}
+
 export interface LyricsData {
   lyrics: string | null;
+  syncedLyrics?: string | null;
   source?: string;
 }
 

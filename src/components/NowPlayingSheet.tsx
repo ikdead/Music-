@@ -21,6 +21,7 @@ import type { MusicTrack, RepeatMode } from '../types/music';
 import { formatTime } from '../utils/musicHelpers';
 import { SmartArtwork } from './SmartArtwork';
 import { LiquidSurface } from './LiquidSurface';
+import { SyncedLyricsView } from './SyncedLyricsView';
 
 interface NowPlayingSheetProps {
   open: boolean;
@@ -83,6 +84,7 @@ export function NowPlayingSheet({
 }: NowPlayingSheetProps) {
   const [panelTab, setPanelTab] = useState<'queue' | 'lyrics'>(initialTab);
   const [lyrics, setLyrics] = useState<string | null>(null);
+  const [syncedLyrics, setSyncedLyrics] = useState<string | null>(null);
   const [lyricsSource, setLyricsSource] = useState<string | undefined>(undefined);
   const [lyricsLoading, setLyricsLoading] = useState(false);
 
@@ -95,17 +97,27 @@ export function NowPlayingSheet({
     let cancelled = false;
     setLyricsLoading(true);
     setLyrics(null);
+    setSyncedLyrics(null);
     setLyricsSource(undefined);
 
-    fetch(`/api/ytmusic/lyrics/${encodeURIComponent(track.id)}`)
-      .then((res) => (res.ok ? res.json() : { lyrics: null }))
+    const params = new URLSearchParams();
+    if (track.title) params.set('title', track.title);
+    if (track.artist) params.set('artist', track.artist);
+    if (track.durationSeconds > 0) params.set('duration', String(track.durationSeconds));
+
+    fetch(`/api/ytmusic/lyrics/${encodeURIComponent(track.id)}?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : { lyrics: null, syncedLyrics: null }))
       .then((data) => {
         if (cancelled) return;
         setLyrics(typeof data.lyrics === 'string' ? data.lyrics : null);
+        setSyncedLyrics(typeof data.syncedLyrics === 'string' ? data.syncedLyrics : null);
         setLyricsSource(typeof data.source === 'string' ? data.source : undefined);
       })
       .catch(() => {
-        if (!cancelled) setLyrics(null);
+        if (!cancelled) {
+          setLyrics(null);
+          setSyncedLyrics(null);
+        }
       })
       .finally(() => {
         if (!cancelled) setLyricsLoading(false);
@@ -114,7 +126,7 @@ export function NowPlayingSheet({
     return () => {
       cancelled = true;
     };
-  }, [open, track.id]);
+  }, [open, track.id, track.title, track.artist, track.durationSeconds]);
 
   useEffect(() => {
     if (!open) return;
@@ -477,29 +489,17 @@ export function NowPlayingSheet({
                       })}
                     </ul>
                   )
-                ) : lyricsLoading ? (
-                  <div className="space-y-3 py-4">
-                    {[78, 92, 66, 84, 70, 88].map((w, idx) => (
-                      <div
-                        key={idx}
-                        className="h-5 animate-pulse rounded-lg bg-slate-900/8 dark:bg-white/10"
-                        style={{ width: `${w}%` }}
-                      />
-                    ))}
-                  </div>
-                ) : lyrics ? (
-                  <div className="space-y-4 py-2">
-                    <div className="whitespace-pre-line font-display text-lg font-medium leading-relaxed text-slate-800 dark:text-slate-100 md:text-xl">
-                      {lyrics}
-                    </div>
-                    {lyricsSource && (
-                      <p className="pt-4 text-[12px] text-slate-500 dark:text-slate-400">{lyricsSource}</p>
-                    )}
-                  </div>
                 ) : (
-                  <div className="flex h-full flex-col items-center justify-center text-center text-sm text-slate-500 dark:text-slate-400">
-                    <p>No lyrics available for this track yet.</p>
-                  </div>
+                  <SyncedLyricsView
+                    syncedLyrics={syncedLyrics}
+                    plainLyrics={lyrics}
+                    source={lyricsSource}
+                    currentTime={currentTime}
+                    duration={safeDuration}
+                    isPlaying={isPlaying}
+                    loading={lyricsLoading}
+                    onSeek={onSeek}
+                  />
                 )}
               </div>
             </div>

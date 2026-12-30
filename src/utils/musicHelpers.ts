@@ -1,4 +1,4 @@
-import type { MusicTrack, RepeatMode } from '../types/music';
+import type { MusicTrack, RepeatMode, LyricLine } from '../types/music';
 
 const GOOGLE_IMG_HOSTS = ['googleusercontent.com', 'ggpht.com'];
 const YTIMG_HOSTS = ['i.ytimg.com', 'img.youtube.com'];
@@ -198,3 +198,74 @@ export function pickFallbackArtwork(seed: string): string {
   }
   return FALLBACK_ARTWORKS[hash % FALLBACK_ARTWORKS.length];
 }
+
+/**
+ * Parses standard [mm:ss.xx] or [mm:ss.xxx] LRC synced lyrics into sorted LyricLine entries.
+ */
+export function parseLrcLyrics(lrc: string | undefined | null): LyricLine[] {
+  if (!lrc || typeof lrc !== 'string') return [];
+  const lineRegex = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+  const parsed: LyricLine[] = [];
+
+  for (const rawLine of lrc.split(/\r?\n/)) {
+    const timestamps: number[] = [];
+    let match: RegExpExecArray | null;
+    lineRegex.lastIndex = 0;
+    while ((match = lineRegex.exec(rawLine)) !== null) {
+      const mins = Number.parseInt(match[1], 10);
+      const secs = Number.parseInt(match[2], 10);
+      const fracRaw = match[3] || '0';
+      const frac = Number.parseInt(fracRaw, 10) / Math.pow(10, fracRaw.length);
+      if (Number.isFinite(mins) && Number.isFinite(secs) && Number.isFinite(frac)) {
+        timestamps.push(mins * 60 + secs + frac);
+      }
+    }
+    if (timestamps.length === 0) continue;
+    const text = rawLine.replace(lineRegex, '').trim();
+    for (const time of timestamps) {
+      parsed.push({ time, text });
+    }
+  }
+
+  parsed.sort((a, b) => a.time - b.time);
+  return parsed.filter((line, idx, arr) => {
+    // Collapse consecutive blank interlude markers
+    if (!line.text && idx > 0 && !arr[idx - 1].text) return false;
+    return true;
+  });
+}
+
+/**
+ * Finds the active synced lyric line index for the current playback timestamp.
+ */
+export function getActiveLyricIndex(lines: LyricLine[], currentTime: number, lookahead = 0.15): number {
+  if (lines.length === 0) return -1;
+  const target = currentTime + lookahead;
+  let active = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i].time <= target) {
+      active = i;
+    } else {
+      break;
+    }
+  }
+  return active;
+}
+
+/**
+ * Estimates a smooth 0..1 reading sweep progress across the currently active lyric line.
+ */
+export function getLyricLineProgress(
+  lines: LyricLine[],
+  index: number,
+  currentTime: number,
+  duration = 0
+): number {
+  if (index < 0 || index >= lines.length) return 0;
+  const start = lines[index].time;
+  const nextStart = index + 1 < lines.length ? lines[index + 1].time : duration > start ? duration : start + 4;
+  const span = Math.max(0.8, nextStart - start);
+  const ratio = (currentTime - start) / span;
+  return Math.max(0, Math.min(1, ratio));
+}
+
