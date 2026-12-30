@@ -241,7 +241,7 @@ export function MiniPlayerBar({
               />
             </motion.button>
 
-            {/* Mobile compact video toggle */}
+            {/* Open inline video player inside Now Playing */}
             <motion.button
               whileTap={{ scale: 0.86 }}
               type="button"
@@ -251,7 +251,7 @@ export function MiniPlayerBar({
                   ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950'
                   : 'text-slate-700 hover:bg-slate-900/6 dark:text-slate-300 dark:hover:bg-white/10'
               }`}
-              aria-label={showVideo ? 'Hide compact video player' : 'Show compact video player'}
+              aria-label="Open video player"
             >
               <Tv2 className="h-[17px] w-[17px]" />
             </motion.button>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ChevronDown,
@@ -14,6 +14,7 @@ import {
   VolumeX,
   Plus,
   Tv2,
+  Music2,
   ListMusic,
   AlignLeft,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ import { formatTime } from '../utils/musicHelpers';
 import { SmartArtwork } from './SmartArtwork';
 import { LiquidSurface } from './LiquidSurface';
 import { SyncedLyricsView } from './SyncedLyricsView';
+import type { VideoSlotRect } from './YouTubeAudioEngine';
 
 interface NowPlayingSheetProps {
   open: boolean;
@@ -48,7 +50,8 @@ interface NowPlayingSheetProps {
   onToggleShuffle: () => void;
   onCycleRepeat: () => void;
   onToggleLike: () => void;
-  onToggleVideo: () => void;
+  onToggleVideo: (next?: boolean) => void;
+  onVideoSlotChange?: (rect: VideoSlotRect | null) => void;
   onSelectQueueTrack: (track: MusicTrack) => void;
   onAddToPlaylist: (track: MusicTrack) => void;
 }
@@ -79,6 +82,7 @@ export function NowPlayingSheet({
   onCycleRepeat,
   onToggleLike,
   onToggleVideo,
+  onVideoSlotChange,
   onSelectQueueTrack,
   onAddToPlaylist,
 }: NowPlayingSheetProps) {
@@ -87,10 +91,62 @@ export function NowPlayingSheet({
   const [syncedLyrics, setSyncedLyrics] = useState<string | null>(null);
   const [lyricsSource, setLyricsSource] = useState<string | undefined>(undefined);
   const [lyricsLoading, setLyricsLoading] = useState(false);
+  const videoSlotRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setPanelTab(initialTab);
   }, [initialTab, open]);
+
+  // Report inline video slot bounding rect so the persistent YouTube iframe docks inside it seamlessly
+  useEffect(() => {
+    if (!onVideoSlotChange) return;
+    if (!open || !showVideo) {
+      onVideoSlotChange(null);
+      return;
+    }
+
+    const measure = () => {
+      const el = videoSlotRef.current;
+      if (!el) {
+        onVideoSlotChange(null);
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 40 && rect.height > 40) {
+        onVideoSlotChange({
+          top: rect.top,
+          left: rect.left,
+          width: rect.width,
+          height: rect.height,
+        });
+      }
+    };
+
+    // Measure immediately and track during the sheet spring entrance animation
+    const timers = [
+      window.setTimeout(measure, 40),
+      window.setTimeout(measure, 180),
+      window.setTimeout(measure, 360),
+      window.setTimeout(measure, 520),
+    ];
+    measure();
+
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    if (ro && videoSlotRef.current) ro.observe(videoSlotRef.current);
+
+    const scroller = scrollContainerRef.current;
+    scroller?.addEventListener('scroll', measure, { passive: true });
+    window.addEventListener('resize', measure, { passive: true });
+
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+      ro?.disconnect();
+      scroller?.removeEventListener('scroll', measure);
+      window.removeEventListener('resize', measure);
+      onVideoSlotChange(null);
+    };
+  }, [open, showVideo, onVideoSlotChange]);
 
   useEffect(() => {
     if (!open || !track?.id) return;
@@ -186,45 +242,76 @@ export function NowPlayingSheet({
               )}
             </div>
 
-            <div className="flex items-center gap-2">
-              <motion.button
-                whileTap={{ scale: 0.9 }}
-                type="button"
-                onClick={onToggleVideo}
-                className={`liquid-glass flex h-11 items-center gap-1.5 rounded-full px-4 text-[13px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-                  showVideo
-                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950'
-                    : 'text-slate-800 dark:text-slate-200'
-                }`}
-                aria-label={showVideo ? 'Hide video' : 'Show video'}
-              >
-                <Tv2 className="h-4 w-4" />
-                <span className="hidden sm:inline">Video</span>
-              </motion.button>
+            {/* Song / Video liquid toggle pill */}
+            <div className="liquid-glass-subtle relative inline-flex items-center rounded-full p-1" role="tablist" aria-label="Playback mode">
+              {([
+                { id: false, label: 'Song', icon: Music2 },
+                { id: true, label: 'Video', icon: Tv2 },
+              ] as const).map((mode) => {
+                const active = showVideo === mode.id;
+                return (
+                  <button
+                    key={mode.label}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => onToggleVideo(mode.id)}
+                    className={`relative z-10 flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium whitespace-nowrap transition-colors ${
+                      active ? 'text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="now-playing-media-mode"
+                        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                        className="absolute inset-0 -z-10 rounded-full bg-white shadow-sm dark:bg-slate-800"
+                      />
+                    )}
+                    <mode.icon className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{mode.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           {/* Main Split Content */}
-          <div className="relative z-10 mx-auto grid w-full max-w-6xl flex-1 grid-cols-1 gap-6 overflow-y-auto px-5 pb-10 pt-2 md:grid-cols-12 md:items-center md:gap-12 md:overflow-hidden md:px-10 md:pb-10">
-            {/* Left: Crisp HD artwork + Liquid Controls */}
+          <div
+            ref={scrollContainerRef}
+            className="relative z-10 mx-auto grid w-full max-w-6xl flex-1 grid-cols-1 gap-6 overflow-y-auto px-5 pb-10 pt-2 md:grid-cols-12 md:items-center md:gap-12 md:overflow-hidden md:px-10 md:pb-10"
+          >
+            {/* Left: Crisp HD artwork OR inline docked Video stage + Liquid Controls */}
             <div className="flex flex-col items-center md:col-span-6">
-              <motion.div
-                animate={{ scale: isPlaying ? 1 : 0.94 }}
-                transition={{ type: 'spring', stiffness: 220, damping: 24 }}
-                className="w-full max-w-[340px] md:max-w-[400px]"
-              >
-                <LiquidSurface className="liquid-glass rounded-[28px] p-2">
-                  <SmartArtwork
-                    src={track.thumbnailHd || track.thumbnail}
-                    fallbackSrc={track.thumbnailFallback || track.thumbnail}
-                    seed={track.id}
-                    alt={track.title}
-                    loading="eager"
-                    rounded="rounded-[22px]"
-                    className="aspect-square w-full shadow-md"
-                  />
-                </LiquidSurface>
-              </motion.div>
+              {showVideo ? (
+                <div className="w-full max-w-[440px]">
+                  <LiquidSurface className="liquid-glass rounded-[28px] p-2">
+                    <div
+                      ref={videoSlotRef}
+                      data-video-slot="true"
+                      className="aspect-video w-full overflow-hidden rounded-[22px] bg-slate-950"
+                      aria-label={`Video player for ${track.title}`}
+                    />
+                  </LiquidSurface>
+                </div>
+              ) : (
+                <motion.div
+                  animate={{ scale: isPlaying ? 1 : 0.94 }}
+                  transition={{ type: 'spring', stiffness: 220, damping: 24 }}
+                  className="w-full max-w-[340px] md:max-w-[400px]"
+                >
+                  <LiquidSurface className="liquid-glass rounded-[28px] p-2">
+                    <SmartArtwork
+                      src={track.thumbnailHd || track.thumbnail}
+                      fallbackSrc={track.thumbnailFallback || track.thumbnail}
+                      seed={track.id}
+                      alt={track.title}
+                      loading="eager"
+                      rounded="rounded-[22px]"
+                      className="aspect-square w-full shadow-md"
+                    />
+                  </LiquidSurface>
+                </motion.div>
+              )}
 
               {/* Title & Actions */}
               <div className="mt-6 flex w-full max-w-[400px] items-center justify-between gap-4">

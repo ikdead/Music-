@@ -15,6 +15,7 @@ import {
   Disc3,
   AlertCircle,
   Shuffle,
+  WifiOff,
 } from 'lucide-react';
 import type {
   MusicTrack,
@@ -34,10 +35,13 @@ import { MiniPlayerBar } from './components/MiniPlayerBar';
 import { NowPlayingSheet } from './components/NowPlayingSheet';
 import { AlbumModal } from './components/AlbumModal';
 import { PlaylistPickerModal } from './components/PlaylistPickerModal';
-import { YouTubeAudioEngine, type AudioEngineHandle } from './components/YouTubeAudioEngine';
+import { YouTubeAudioEngine, type AudioEngineHandle, type VideoSlotRect } from './components/YouTubeAudioEngine';
 import { MobileLiquidNav } from './components/MobileLiquidNav';
 import { QuickPicksSection } from './components/QuickPicksSection';
 import { MusicCardShelf } from './components/MusicCardShelf';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { useMediaSession } from './hooks/useMediaSession';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 
 const BACKDROP_URL = '/src/assets/images/pearl_glass_backdrop_1798658198563.jpg';
 
@@ -47,6 +51,7 @@ const STORAGE_KEYS = {
   playlists: 'clair_playlists_v1',
   theme: 'clair_theme_v1',
   volume: 'clair_volume_v1',
+  lastTrack: 'clair_last_track_v1',
 };
 
 const QUICK_SEARCHES = [
@@ -102,13 +107,20 @@ export default function App() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Player state
-  const [currentTrack, setCurrentTrack] = useState<MusicTrack | null>(null);
+  // Player state (restore last played track quietly paused so users can resume in one tap)
+  const [currentTrack, setCurrentTrack] = useState<MusicTrack | null>(() => {
+    const saved = readJsonStorage<MusicTrack | null>(STORAGE_KEYS.lastTrack, null);
+    return saved && saved.id && saved.title ? saved : null;
+  });
   const [queue, setQueue] = useState<MusicTrack[]>([]);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
+  const [duration, setDuration] = useState(() => {
+    const saved = readJsonStorage<MusicTrack | null>(STORAGE_KEYS.lastTrack, null);
+    return saved?.durationSeconds || 0;
+  });
+  const isOnline = useOnlineStatus();
   const [volume, setVolume] = useState<number>(() => {
     const saved = readJsonStorage<number>(STORAGE_KEYS.volume, 0.8);
     return Number.isFinite(saved) ? Math.max(0, Math.min(1, saved)) : 0.8;
@@ -119,6 +131,7 @@ export default function App() {
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [nowPlayingInitialTab, setNowPlayingInitialTab] = useState<'queue' | 'lyrics'>('queue');
   const [showVideo, setShowVideo] = useState(false);
+  const [videoSlotRect, setVideoSlotRect] = useState<VideoSlotRect | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   // Modals
@@ -346,6 +359,43 @@ export default function App() {
     engineRef.current?.seekTo(seconds);
   }, []);
 
+  // Persist last active track for instant resume across sessions
+  useEffect(() => {
+    try {
+      if (currentTrack) {
+        window.localStorage.setItem(STORAGE_KEYS.lastTrack, JSON.stringify(currentTrack));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [currentTrack]);
+
+  // OS Media Session API (lock screen, notification controls, Bluetooth, media keys)
+  useMediaSession({
+    track: currentTrack,
+    isPlaying,
+    currentTime,
+    duration,
+    onPlay: () => {
+      if (!currentTrack) return;
+      setIsPlaying(true);
+      engineRef.current?.play();
+    },
+    onPause: () => {
+      setIsPlaying(false);
+      engineRef.current?.pause();
+    },
+    onPrev: handlePrev,
+    onNext: handleNext,
+    onSeek: handleSeek,
+    onStop: () => {
+      setIsPlaying(false);
+      engineRef.current?.pause();
+      setCurrentTime(0);
+      engineRef.current?.seekTo(0);
+    },
+  });
+
   const handleToggleLike = useCallback(
     (track: MusicTrack) => {
       setLikedTracks((prev) => {
@@ -491,14 +541,13 @@ export default function App() {
         <div className="absolute inset-0 bg-gradient-to-b from-[#eef1f5]/24 via-[#eef1f5]/42 to-[#e7ecf2]/66 dark:from-[#0c0f14]/65 dark:via-[#0c0f14]/76 dark:to-[#090c10]/90" />
       </div>
 
-      {/* Hidden or docked YouTube Music audio/video playback engine */}
+      {/* Hidden background audio engine — docks inline inside NowPlayingSheet when Video tab is active */}
       <YouTubeAudioEngine
         videoId={currentTrack?.id || null}
-        title={currentTrack?.title}
         isPlaying={isPlaying}
         volume={volume}
         muted={muted}
-        showVideo={showVideo}
+        dockRect={nowPlayingOpen && showVideo ? videoSlotRect : null}
         engineRef={engineRef}
         onTimeUpdate={(cur, dur) => {
           setCurrentTime(cur);
@@ -510,7 +559,6 @@ export default function App() {
         }}
         onEnded={handleNext}
         onError={handleEngineError}
-        onCloseVideo={() => setShowVideo(false)}
       />
 
       {/* Top Bar Contract: 3 clean zones (Brand — Nav — Single Action) */}
@@ -562,16 +610,19 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Single theme action */}
-          <motion.button
-            whileTap={{ scale: 0.9 }}
-            type="button"
-            onClick={() => setDarkMode((prev) => !prev)}
-            className="liquid-glass-subtle flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-800 transition-colors hover:bg-white/60 dark:text-slate-200 dark:hover:bg-white/10"
-            aria-label={darkMode ? 'Switch to light glass theme' : 'Switch to dark glass theme'}
-          >
-            {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </motion.button>
+          {/* Zone 3: Install (when eligible) + theme action */}
+          <div className="flex shrink-0 items-center gap-2">
+            <PWAInstallButton />
+            <motion.button
+              whileTap={{ scale: 0.9 }}
+              type="button"
+              onClick={() => setDarkMode((prev) => !prev)}
+              className="liquid-glass-subtle flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-800 transition-colors hover:bg-white/60 dark:text-slate-200 dark:hover:bg-white/10"
+              aria-label={darkMode ? 'Switch to light glass theme' : 'Switch to dark glass theme'}
+            >
+              {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </motion.button>
+          </div>
         </div>
       </header>
 
@@ -896,6 +947,8 @@ export default function App() {
                         onClick={() => {
                           playTrack(video, homeData.newVideos);
                           setShowVideo(true);
+                          setNowPlayingInitialTab('queue');
+                          setNowPlayingOpen(true);
                         }}
                         className="group text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-slate-900 dark:focus-visible:outline-white"
                       >
@@ -1190,6 +1243,8 @@ export default function App() {
                             onClick={() => {
                               playTrack(video, searchResults.videos);
                               setShowVideo(true);
+                              setNowPlayingInitialTab('queue');
+                              setNowPlayingOpen(true);
                             }}
                             className="group text-left"
                           >
@@ -1502,8 +1557,13 @@ export default function App() {
             }}
             onToggleMute={() => setMuted((m) => !m)}
             onToggleLike={() => handleToggleLike(currentTrack)}
-            onToggleVideo={() => setShowVideo((v) => !v)}
+            onToggleVideo={() => {
+              setShowVideo(true);
+              setNowPlayingInitialTab('queue');
+              setNowPlayingOpen(true);
+            }}
             onExpand={() => {
+              setShowVideo(currentTrack.kind === 'video');
               setNowPlayingInitialTab('queue');
               setNowPlayingOpen(true);
             }}
@@ -1559,7 +1619,10 @@ export default function App() {
             setRepeatMode((m) => (m === 'off' ? 'all' : m === 'all' ? 'one' : 'off'))
           }
           onToggleLike={() => handleToggleLike(currentTrack)}
-          onToggleVideo={() => setShowVideo((v) => !v)}
+          onToggleVideo={(next) =>
+            setShowVideo((prev) => (typeof next === 'boolean' ? next : !prev))
+          }
+          onVideoSlotChange={setVideoSlotRect}
           onSelectQueueTrack={(t) => playTrack(t, queue)}
           onAddToPlaylist={(t) => setPlaylistTargetTrack(t)}
         />
@@ -1588,6 +1651,23 @@ export default function App() {
         onAddTrack={handleAddTrackToPlaylist}
         onCreatePlaylist={(name, t) => handleCreatePlaylist(name, t)}
       />
+
+      {/* Quiet Offline Indicator */}
+      <AnimatePresence>
+        {!isOnline && (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            className="liquid-glass-strong pointer-events-none fixed left-1/2 top-20 z-[72] flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-1.5 text-[12.5px] font-medium text-slate-900 whitespace-nowrap dark:text-white"
+            role="status"
+            aria-live="polite"
+          >
+            <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
+            Offline — showing cached music
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Quiet Toast Feedback */}
       <AnimatePresence>
