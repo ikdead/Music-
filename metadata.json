@@ -1,0 +1,6 @@
+{
+  "name": "Clair",
+  "description": "A clean liquid-glass music player powered by the open-source YouTube Music InnerTube endpoint with high-resolution artwork and tactile motion.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
