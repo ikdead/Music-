@@ -1,5 +1,9 @@
 import { useEffect, useRef } from 'react';
-import { acquireScreenWakeLock, releaseScreenWakeLock } from '../utils/backgroundAudio';
+import {
+  acquireScreenWakeLock,
+  releaseScreenWakeLock,
+  shouldAutoRecoverBackgroundPlayback,
+} from '../utils/backgroundAudio';
 
 interface YTPlayerInstance {
   loadVideoById: (params: { videoId: string; startSeconds?: number } | string) => void;
@@ -55,6 +59,7 @@ export interface AudioEngineHandle {
 
 interface YouTubeAudioEngineProps {
   videoId: string | null;
+  initialPosition?: number;
   isPlaying: boolean;
   volume: number;
   muted: boolean;
@@ -92,12 +97,14 @@ function ensureYouTubeApi(): Promise<void> {
 
 /**
  * Single persistent YouTube IFrame playback engine.
- * - Plays audio uninterrupted in the background when minimized or in Song mode.
+ * - Plays audio uninterrupted in the background when minimized, tab-switched, or screen-locked.
+ * - Automatically attempts a gentle recovery if a mobile browser transiently pauses on tab switch.
  * - Docks seamlessly into NowPlayingSheet's inline video frame when dockRect is provided.
  * - Never renders a floating corner popup over the browsing UI.
  */
 export function YouTubeAudioEngine({
   videoId,
+  initialPosition = 0,
   isPlaying,
   volume,
   muted,
@@ -112,14 +119,48 @@ export function YouTubeAudioEngine({
   const playerRef = useRef<YTPlayerInstance | null>(null);
   const readyRef = useRef(false);
   const currentLoadedIdRef = useRef<string | null>(null);
+  const lastCommandedVideoIdRef = useRef<string | null>(null);
+  const initialPosRef = useRef(initialPosition);
   const isPlayingRef = useRef(isPlaying);
+  const wantPlayingRef = useRef(isPlaying);
+  const recoveryAttemptsRef = useRef(0);
+  const recoveryTimerRef = useRef<number | null>(null);
   isPlayingRef.current = isPlaying;
+
   const callbacksRef = useRef({ onTimeUpdate, onPlayStateChange, onEnded, onError });
   callbacksRef.current = { onTimeUpdate, onPlayStateChange, onEnded, onError };
 
-  const isDocked = Boolean(
-    dockRect && dockRect.width > 40 && dockRect.height > 40
-  );
+  const isDocked = Boolean(dockRect && dockRect.width > 40 && dockRect.height > 40);
+
+  const clearRecoveryTimer = () => {
+    if (recoveryTimerRef.current !== null) {
+      window.clearTimeout(recoveryTimerRef.current);
+      recoveryTimerRef.current = null;
+    }
+  };
+
+  const scheduleBackgroundRecovery = (delayMs: number) => {
+    clearRecoveryTimer();
+    recoveryTimerRef.current = window.setTimeout(() => {
+      recoveryTimerRef.current = null;
+      if (!readyRef.current || !playerRef.current) return;
+      try {
+        const playerState = playerRef.current.getPlayerState?.() ?? -1;
+        const shouldRecover = shouldAutoRecoverBackgroundPlayback({
+          wantedPlaying: wantPlayingRef.current,
+          playerState,
+          isHidden: document.visibilityState === 'hidden',
+          recoveryAttempts: recoveryAttemptsRef.current,
+        });
+        if (shouldRecover) {
+          recoveryAttemptsRef.current += 1;
+          playerRef.current.playVideo();
+        }
+      } catch {
+        // Ignore transient state errors while hidden
+      }
+    }, delayMs);
+  };
 
   useEffect(() => {
     let active = true;
@@ -133,44 +174,75 @@ export function YouTubeAudioEngine({
       hostRef.current.innerHTML = '';
       hostRef.current.appendChild(inner);
 
+      const playerVars: Record<string, string | number> = {
+        autoplay: 0,
+        controls: 1,
+        rel: 0,
+        modestbranding: 1,
+        playsinline: 1,
+        iv_load_policy: 3,
+        enablejsapi: 1,
+      };
+      if (typeof window !== 'undefined' && window.location?.origin) {
+        playerVars.origin = window.location.origin;
+      }
+
       playerRef.current = new window.YT.Player(inner, {
         width: '100%',
         height: '100%',
-        playerVars: {
-          autoplay: 0,
-          controls: 1,
-          rel: 0,
-          modestbranding: 1,
-          playsinline: 1,
-          iv_load_policy: 3,
-        },
+        playerVars,
         events: {
           onReady: () => {
             if (!active) return;
             readyRef.current = true;
             playerRef.current?.setVolume(muted ? 0 : Math.round(volume * 100));
             if (currentLoadedIdRef.current) {
+              const startSeconds = initialPosRef.current > 0 ? initialPosRef.current : 0;
+              lastCommandedVideoIdRef.current = currentLoadedIdRef.current;
               if (isPlayingRef.current) {
-                playerRef.current?.loadVideoById(currentLoadedIdRef.current);
+                playerRef.current?.loadVideoById({
+                  videoId: currentLoadedIdRef.current,
+                  startSeconds,
+                });
               } else {
-                playerRef.current?.cueVideoById(currentLoadedIdRef.current);
+                playerRef.current?.cueVideoById({
+                  videoId: currentLoadedIdRef.current,
+                  startSeconds,
+                });
               }
             }
           },
           onStateChange: (event) => {
             const state = event.data;
             if (state === 0) {
+              clearRecoveryTimer();
+              recoveryAttemptsRef.current = 0;
               callbacksRef.current.onPlayStateChange(false, false);
               callbacksRef.current.onEnded();
             } else if (state === 1) {
+              clearRecoveryTimer();
+              recoveryAttemptsRef.current = 0;
               callbacksRef.current.onPlayStateChange(true, false);
             } else if (state === 2) {
+              if (
+                shouldAutoRecoverBackgroundPlayback({
+                  wantedPlaying: wantPlayingRef.current,
+                  playerState: state,
+                  isHidden: document.visibilityState === 'hidden',
+                  recoveryAttempts: recoveryAttemptsRef.current,
+                })
+              ) {
+                scheduleBackgroundRecovery(320);
+                return;
+              }
+              wantPlayingRef.current = false;
               callbacksRef.current.onPlayStateChange(false, false);
             } else if (state === 3) {
               callbacksRef.current.onPlayStateChange(true, true);
             }
           },
           onError: (event) => {
+            clearRecoveryTimer();
             callbacksRef.current.onError(event.data);
           },
         },
@@ -184,11 +256,16 @@ export function YouTubeAudioEngine({
         }
       },
       play: () => {
+        wantPlayingRef.current = true;
+        recoveryAttemptsRef.current = 0;
+        clearRecoveryTimer();
         if (readyRef.current && playerRef.current) {
           playerRef.current.playVideo();
         }
       },
       pause: () => {
+        wantPlayingRef.current = false;
+        clearRecoveryTimer();
         if (readyRef.current && playerRef.current) {
           playerRef.current.pauseVideo();
         }
@@ -198,6 +275,7 @@ export function YouTubeAudioEngine({
     return () => {
       active = false;
       readyRef.current = false;
+      clearRecoveryTimer();
       engineRef.current = null;
       try {
         playerRef.current?.destroy();
@@ -213,23 +291,36 @@ export function YouTubeAudioEngine({
   useEffect(() => {
     if (!videoId) return;
     const isNewVideo = currentLoadedIdRef.current !== videoId;
+    const isFirstMountLoad = lastCommandedVideoIdRef.current === null;
     currentLoadedIdRef.current = videoId;
 
     if (!readyRef.current || !playerRef.current) return;
-    if (isNewVideo) {
+    if (isNewVideo || isFirstMountLoad) {
+      const startSeconds = isFirstMountLoad && initialPosRef.current > 0 ? initialPosRef.current : 0;
+      initialPosRef.current = 0;
+      lastCommandedVideoIdRef.current = videoId;
+      recoveryAttemptsRef.current = 0;
+      clearRecoveryTimer();
       if (isPlaying) {
-        playerRef.current.loadVideoById(videoId);
+        wantPlayingRef.current = true;
+        playerRef.current.loadVideoById({ videoId, startSeconds });
       } else {
-        playerRef.current.cueVideoById(videoId);
+        wantPlayingRef.current = false;
+        playerRef.current.cueVideoById({ videoId, startSeconds });
       }
     }
   }, [videoId, isPlaying]);
 
   useEffect(() => {
     if (!readyRef.current || !playerRef.current || !videoId) return;
+    // Skip redundant play/pause immediately on a freshly cued video before user hits play
+    if (lastCommandedVideoIdRef.current !== videoId) return;
     if (isPlaying) {
+      wantPlayingRef.current = true;
       playerRef.current.playVideo();
     } else {
+      wantPlayingRef.current = false;
+      clearRecoveryTimer();
       playerRef.current.pauseVideo();
     }
   }, [isPlaying, videoId]);
@@ -256,7 +347,7 @@ export function YouTubeAudioEngine({
     };
   }, [isDocked, isPlaying]);
 
-  // Resync timeline & state immediately when returning from background/lock screen
+  // Background keep-alive check & instant resync when returning from background/lock screen
   useEffect(() => {
     const syncNow = () => {
       if (!readyRef.current || !playerRef.current) return;
@@ -276,7 +367,12 @@ export function YouTubeAudioEngine({
     };
 
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'hidden') {
+        if (wantPlayingRef.current) {
+          scheduleBackgroundRecovery(450);
+        }
+      } else if (document.visibilityState === 'visible') {
+        clearRecoveryTimer();
         syncNow();
         if (isDocked && isPlaying) acquireScreenWakeLock();
       }

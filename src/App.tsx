@@ -42,6 +42,7 @@ import { MusicCardShelf } from './components/MusicCardShelf';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { useMediaSession } from './hooks/useMediaSession';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { clampResumeSeconds, primeBackgroundAudio } from './utils/backgroundAudio';
 
 const BACKDROP_URL = '/src/assets/images/pearl_glass_backdrop_1798658198563.jpg';
 
@@ -52,6 +53,7 @@ const STORAGE_KEYS = {
   theme: 'clair_theme_v1',
   volume: 'clair_volume_v1',
   lastTrack: 'clair_last_track_v1',
+  lastPosition: 'clair_last_position_v1',
 };
 
 const QUICK_SEARCHES = [
@@ -115,10 +117,19 @@ export default function App() {
   const [queue, setQueue] = useState<MusicTrack[]>([]);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(() => {
     const saved = readJsonStorage<MusicTrack | null>(STORAGE_KEYS.lastTrack, null);
     return saved?.durationSeconds || 0;
+  });
+  const [currentTime, setCurrentTime] = useState(() => {
+    const saved = readJsonStorage<MusicTrack | null>(STORAGE_KEYS.lastTrack, null);
+    if (!saved?.id) return 0;
+    const savedPos = readJsonStorage<{ trackId?: string; position?: number } | null>(
+      STORAGE_KEYS.lastPosition,
+      null
+    );
+    if (savedPos?.trackId !== saved.id || typeof savedPos.position !== 'number') return 0;
+    return clampResumeSeconds(savedPos.position, saved.durationSeconds || 0);
   });
   const isOnline = useOnlineStatus();
   const [volume, setVolume] = useState<number>(() => {
@@ -153,6 +164,10 @@ export default function App() {
   const engineRef = useRef<AudioEngineHandle | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const autoSkipCountRef = useRef(0);
+  const initialResumePosRef = useRef(currentTime);
+  const latestPositionRef = useRef({ trackId: currentTrack?.id || null, time: currentTime, duration });
+  latestPositionRef.current = { trackId: currentTrack?.id || null, time: currentTime, duration };
+  const lastSavedPosAtRef = useRef(0);
 
   const likedIds = useMemo(() => new Set(likedTracks.map((t) => t.id)), [likedTracks]);
 
@@ -277,11 +292,21 @@ export default function App() {
   // Play track + fetch live Up Next queue in background
   const playTrack = useCallback((track: MusicTrack, contextQueue?: MusicTrack[], isAutoSkip = false) => {
     if (!isAutoSkip) autoSkipCountRef.current = 0;
+    primeBackgroundAudio();
+    initialResumePosRef.current = 0;
     setCurrentTrack(track);
     setCurrentTime(0);
     setDuration(track.durationSeconds || 0);
     setIsPlaying(true);
     setIsBuffering(true);
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.lastPosition,
+        JSON.stringify({ trackId: track.id, position: 0 })
+      );
+    } catch {
+      // Ignore storage errors
+    }
 
     setRecentTracks((prev) => dedupeTracks([track, ...prev]).slice(0, 40));
 
@@ -316,8 +341,11 @@ export default function App() {
       if (starter) playTrack(starter, homeData?.featured || homeData?.trending);
       return;
     }
+    if (!isPlaying) {
+      primeBackgroundAudio();
+    }
     setIsPlaying((prev) => !prev);
-  }, [currentTrack, homeData, playTrack]);
+  }, [currentTrack, homeData, isPlaying, playTrack]);
 
   const handleNext = useCallback(() => {
     if (!currentTrack || queue.length === 0) return;
@@ -359,7 +387,7 @@ export default function App() {
     engineRef.current?.seekTo(seconds);
   }, []);
 
-  // Persist last active track for instant resume across sessions
+  // Persist last active track & playback position for seamless background resume
   useEffect(() => {
     try {
       if (currentTrack) {
@@ -369,6 +397,42 @@ export default function App() {
       // Ignore storage errors
     }
   }, [currentTrack]);
+
+  useEffect(() => {
+    const persistPosition = (force = false) => {
+      const { trackId, time, duration: dur } = latestPositionRef.current;
+      if (!trackId) return;
+      const now = Date.now();
+      if (!force && now - lastSavedPosAtRef.current < 5000) return;
+      lastSavedPosAtRef.current = now;
+      try {
+        window.localStorage.setItem(
+          STORAGE_KEYS.lastPosition,
+          JSON.stringify({ trackId, position: clampResumeSeconds(time, dur) })
+        );
+      } catch {
+        // Ignore storage errors
+      }
+    };
+
+    if (!isPlaying) {
+      persistPosition(true);
+    } else {
+      persistPosition(false);
+    }
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') persistPosition(true);
+    };
+    const onPageHide = () => persistPosition(true);
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [currentTrack, currentTime, isPlaying]);
 
   // OS Media Session API (lock screen, notification controls, Bluetooth, media keys)
   useMediaSession({
@@ -544,6 +608,7 @@ export default function App() {
       {/* Hidden background audio engine — docks inline inside NowPlayingSheet when Video tab is active */}
       <YouTubeAudioEngine
         videoId={currentTrack?.id || null}
+        initialPosition={initialResumePosRef.current}
         isPlaying={isPlaying}
         volume={volume}
         muted={muted}

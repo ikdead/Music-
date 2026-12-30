@@ -1,6 +1,10 @@
 import { useEffect, useRef } from 'react';
 import type { MusicTrack } from '../types/music';
-import { buildSilentWavDataUrl } from '../utils/backgroundAudio';
+import {
+  primeBackgroundAudio,
+  shouldSyncMediaPosition,
+  syncBackgroundAudio,
+} from '../utils/backgroundAudio';
 
 const BASE_TITLE = 'Clair — Liquid Glass Music Player';
 
@@ -34,8 +38,8 @@ function buildArtworkList(track: MusicTrack): MediaImage[] {
 
 /**
  * Connects Clair to the OS Media Session API (lock screen, notification shade,
- * Bluetooth/car controls, media keys) plus a silent same-origin audio anchor
- * for reliable background control retention across mobile browsers.
+ * Bluetooth/car controls, media keys) plus the shared silent same-origin audio
+ * anchor for reliable background playback retention across mobile browsers.
  */
 export function useMediaSession({
   track,
@@ -49,43 +53,48 @@ export function useMediaSession({
   onSeek,
   onStop,
 }: UseMediaSessionOptions): void {
-  const anchorRef = useRef<HTMLAudioElement | null>(null);
-  const stateRef = useRef({ currentTime, duration, onPlay, onPause, onPrev, onNext, onSeek, onStop });
-  stateRef.current = { currentTime, duration, onPlay, onPause, onPrev, onNext, onSeek, onStop };
+  const lastSyncRef = useRef<{ sec: number; at: number; playing: boolean; trackId: string | null }>({
+    sec: -1,
+    at: 0,
+    playing: false,
+    trackId: null,
+  });
+  const stateRef = useRef({
+    track,
+    isPlaying,
+    currentTime,
+    duration,
+    onPlay,
+    onPause,
+    onPrev,
+    onNext,
+    onSeek,
+    onStop,
+  });
+  stateRef.current = {
+    track,
+    isPlaying,
+    currentTime,
+    duration,
+    onPlay,
+    onPause,
+    onPrev,
+    onNext,
+    onSeek,
+    onStop,
+  };
 
-  // Create silent background media anchor once
+  // Keep shared silent audio anchor in sync with playback state (must not steal focus when paused)
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const audio = new Audio(buildSilentWavDataUrl());
-    audio.loop = true;
-    audio.preload = 'auto';
-    audio.setAttribute('playsinline', 'true');
-    audio.setAttribute('aria-hidden', 'true');
-    anchorRef.current = audio;
+    syncBackgroundAudio(Boolean(track && isPlaying));
+  }, [isPlaying, track]);
 
+  // Pause silent audio cleanly on hook unmount
+  useEffect(() => {
     return () => {
-      try {
-        audio.pause();
-        audio.src = '';
-      } catch {
-        // Ignore teardown issues
-      }
-      anchorRef.current = null;
+      syncBackgroundAudio(false);
     };
   }, []);
-
-  // Keep silent audio anchor in sync with playback state (must not steal focus on pause)
-  useEffect(() => {
-    const audio = anchorRef.current;
-    if (!audio || !track) return;
-    if (isPlaying) {
-      audio.play().catch(() => {
-        // Autoplay policy may defer until user gesture
-      });
-    } else {
-      audio.pause();
-    }
-  }, [isPlaying, track]);
 
   // Update dynamic document title for background tab identification
   useEffect(() => {
@@ -132,7 +141,7 @@ export function useMediaSession({
     }
   }, [track, isPlaying]);
 
-  // Sync lock-screen position scrubber
+  // Sync lock-screen position scrubber on a throttled cadence (~1s or immediate on jumps/state change)
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
@@ -140,6 +149,29 @@ export function useMediaSession({
     const safeDuration = duration > 0 ? duration : track.durationSeconds || 0;
     if (safeDuration <= 0 || !Number.isFinite(safeDuration)) return;
     const safePosition = Math.max(0, Math.min(safeDuration, Number.isFinite(currentTime) ? currentTime : 0));
+
+    const prev = lastSyncRef.current;
+    const now = Date.now();
+    const force = prev.trackId !== track.id || prev.playing !== isPlaying;
+
+    if (
+      !shouldSyncMediaPosition({
+        lastSyncedSec: prev.sec,
+        nextSec: safePosition,
+        lastSyncedAtMs: prev.at,
+        nowMs: now,
+        force,
+      })
+    ) {
+      return;
+    }
+
+    lastSyncRef.current = {
+      sec: safePosition,
+      at: now,
+      playing: isPlaying,
+      trackId: track.id,
+    };
 
     try {
       ms.setPositionState({
@@ -151,6 +183,41 @@ export function useMediaSession({
       // Some browsers throw if position slightly exceeds duration
     }
   }, [track, isPlaying, currentTime, duration]);
+
+  // Force a position & playbackState refresh whenever returning from background/lock screen
+  useEffect(() => {
+    const onVisibility = () => {
+      if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+      const ms = navigator.mediaSession;
+      const { track: curTrack, isPlaying: curPlaying, currentTime: curTime, duration: curDur } =
+        stateRef.current;
+      if (!curTrack) return;
+
+      try {
+        ms.playbackState = curPlaying ? 'playing' : 'paused';
+        const safeDuration = curDur > 0 ? curDur : curTrack.durationSeconds || 0;
+        if (typeof ms.setPositionState === 'function' && safeDuration > 0 && Number.isFinite(safeDuration)) {
+          const safePos = Math.max(0, Math.min(safeDuration, Number.isFinite(curTime) ? curTime : 0));
+          ms.setPositionState({
+            duration: safeDuration,
+            playbackRate: curPlaying ? 1 : 0,
+            position: safePos,
+          });
+          lastSyncRef.current = {
+            sec: safePos,
+            at: Date.now(),
+            playing: curPlaying,
+            trackId: curTrack.id,
+          };
+        }
+      } catch {
+        // Ignore transient Media Session sync issues
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
 
   // Register hardware & lock-screen action handlers once per active session
   useEffect(() => {
@@ -177,10 +244,22 @@ export function useMediaSession({
       return;
     }
 
-    setHandler('play', () => stateRef.current.onPlay());
-    setHandler('pause', () => stateRef.current.onPause());
-    setHandler('previoustrack', () => stateRef.current.onPrev());
-    setHandler('nexttrack', () => stateRef.current.onNext());
+    setHandler('play', () => {
+      primeBackgroundAudio();
+      stateRef.current.onPlay();
+    });
+    setHandler('pause', () => {
+      syncBackgroundAudio(false);
+      stateRef.current.onPause();
+    });
+    setHandler('previoustrack', () => {
+      primeBackgroundAudio();
+      stateRef.current.onPrev();
+    });
+    setHandler('nexttrack', () => {
+      primeBackgroundAudio();
+      stateRef.current.onNext();
+    });
     setHandler('seekto', (details) => {
       if (typeof details.seekTime === 'number' && Number.isFinite(details.seekTime)) {
         stateRef.current.onSeek(Math.max(0, details.seekTime));
@@ -196,6 +275,7 @@ export function useMediaSession({
       stateRef.current.onSeek(Math.min(maxDur, stateRef.current.currentTime + offset));
     });
     setHandler('stop', () => {
+      syncBackgroundAudio(false);
       if (stateRef.current.onStop) {
         stateRef.current.onStop();
       } else {
