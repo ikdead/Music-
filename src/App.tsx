@@ -34,6 +34,7 @@ import { NowPlayingSheet } from './components/NowPlayingSheet';
 import { AlbumModal } from './components/AlbumModal';
 import { PlaylistPickerModal } from './components/PlaylistPickerModal';
 import { YouTubeAudioEngine, type AudioEngineHandle } from './components/YouTubeAudioEngine';
+import { MobileLiquidNav } from './components/MobileLiquidNav';
 
 const BACKDROP_URL = '/src/assets/images/pearl_glass_backdrop_1798658198563.jpg';
 
@@ -551,7 +552,7 @@ export default function App() {
       {/* Main Content */}
       <main
         className={`mx-auto max-w-6xl px-4 pt-6 md:px-6 md:pt-8 ${
-          currentTrack ? 'pb-40 md:pb-36' : 'pb-24 md:pb-16'
+          currentTrack ? 'pb-44 md:pb-36' : 'pb-28 md:pb-16'
         }`}
       >
         <AnimatePresence mode="wait">
@@ -1372,33 +1373,17 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Compact Mobile Bottom Navigation Bar */}
-      <nav
-        className="liquid-glass-strong fixed bottom-0 left-0 right-0 z-30 grid h-[54px] grid-cols-3 items-center rounded-none border-b-0 border-l-0 border-r-0 md:hidden"
-        aria-label="Mobile navigation"
-      >
-        {navItems.map((item) => {
-          const active = navTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                setNavTab(item.id);
-                if (item.id === 'search') {
-                  window.setTimeout(() => searchInputRef.current?.focus(), 80);
-                }
-              }}
-              className={`flex h-full flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
-                active ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              <item.icon className="h-[19px] w-[19px]" aria-hidden="true" />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {/* Floating Mobile Liquid-Touch Navigation Dock */}
+      <MobileLiquidNav
+        items={navItems}
+        activeTab={navTab}
+        onSelect={(tab) => {
+          setNavTab(tab);
+          if (tab === 'search') {
+            window.setTimeout(() => searchInputRef.current?.focus(), 80);
+          }
+        }}
+      />
 
       {/* Expandable Full-Screen Now Playing Sheet */}
       {currentTrack && (

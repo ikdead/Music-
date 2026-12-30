@@ -68,7 +68,7 @@ export function MiniPlayerBar({
       animate={{ y: 0, opacity: 1 }}
       exit={{ y: 80, opacity: 0 }}
       transition={{ type: 'spring', stiffness: 320, damping: 32 }}
-      className="fixed bottom-[60px] left-3 right-3 z-40 mx-auto max-w-6xl md:bottom-5 md:left-6 md:right-6"
+      className="fixed bottom-[82px] left-3 right-3 z-40 mx-auto max-w-6xl md:bottom-5 md:left-6 md:right-6"
       role="region"
       aria-label="Music player"
     >
