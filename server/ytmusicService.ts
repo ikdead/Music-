@@ -7,6 +7,7 @@ import {
   parseDurationToSeconds,
   dedupeTracks,
   isSafeImageUrl,
+  cleanLyricsQuery,
 } from '../src/utils/musicHelpers.ts';
 import type {
   MusicTrack,
@@ -33,6 +34,10 @@ export const apiCache = new MemoryCache(240);
 let ytPromise: Promise<Innertube> | null = null;
 const inflightHome = { promise: null as Promise<MusicHomeData> | null };
 
+export function resetInnerTube(): void {
+  ytPromise = null;
+}
+
 export function getInnerTube(): Promise<Innertube> {
   if (!ytPromise) {
     ytPromise = Innertube.create({
@@ -44,6 +49,17 @@ export function getInnerTube(): Promise<Innertube> {
     });
   }
   return ytPromise;
+}
+
+async function withInnerTubeRetry<T>(task: (yt: Innertube) => Promise<T>): Promise<T> {
+  try {
+    const yt = await getInnerTube();
+    return await task(yt);
+  } catch {
+    resetInnerTube();
+    const yt = await getInnerTube();
+    return await task(yt);
+  }
 }
 
 export function sanitizeArtistName(raw: string): string {
@@ -401,15 +417,33 @@ export async function fetchHomeData(): Promise<MusicHomeData> {
   return refreshHomeData();
 }
 
-export async function searchCatalog(
+export function warmInnerTube(): void {
+  getInnerTube().catch(() => {
+    // Warm-up failure is non-fatal; next request retries cleanly
+  });
+}
+
+function rankByQueryRelevance(tracks: MusicTrack[], rawQuery: string): MusicTrack[] {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return tracks;
+  return [...tracks].sort((a, b) => {
+    const score = (tr: MusicTrack): number => {
+      const title = tr.title.toLowerCase();
+      const artist = tr.artist.toLowerCase();
+      if (title === q) return 100;
+      if (title.startsWith(q)) return 80;
+      if (title.includes(q)) return 60;
+      if (artist.includes(q)) return 40;
+      return 0;
+    };
+    return score(b) - score(a);
+  });
+}
+
+async function computeSearchCatalog(
   rawQuery: string,
   filter: SearchFilter
 ): Promise<SearchResultsData> {
-  const cacheKey = `search:${filter}:${rawQuery.toLowerCase()}`;
-  const cached = apiCache.getFresh<SearchResultsData>(cacheKey);
-  if (cached) return cached;
-
-  const yt = await getInnerTube();
   let songsRaw: Array<Record<string, unknown>> = [];
   let videosRaw: Array<Record<string, unknown>> = [];
   let albumsRaw: Array<Record<string, unknown>> = [];
@@ -417,10 +451,10 @@ export async function searchCatalog(
 
   if (filter === 'all') {
     const [sRes, vRes, aRes, rRes] = await Promise.allSettled([
-      yt.music.search(rawQuery, { type: 'song' }),
-      yt.music.search(rawQuery, { type: 'video' }),
-      yt.music.search(rawQuery, { type: 'album' }),
-      yt.music.search(rawQuery, { type: 'artist' }),
+      withInnerTubeRetry((yt) => yt.music.search(rawQuery, { type: 'song' })),
+      withInnerTubeRetry((yt) => yt.music.search(rawQuery, { type: 'video' })),
+      withInnerTubeRetry((yt) => yt.music.search(rawQuery, { type: 'album' })),
+      withInnerTubeRetry((yt) => yt.music.search(rawQuery, { type: 'artist' })),
     ]);
     if (sRes.status === 'fulfilled') {
       songsRaw = (sRes.value.songs?.contents ?? []) as unknown as Array<Record<string, unknown>>;
@@ -435,39 +469,77 @@ export async function searchCatalog(
       artistsRaw = (rRes.value.artists?.contents ?? []) as unknown as Array<Record<string, unknown>>;
     }
   } else {
-    const result = await yt.music.search(rawQuery, { type: filter });
+    const result = await withInnerTubeRetry((yt) => yt.music.search(rawQuery, { type: filter }));
     songsRaw = (result.songs?.contents ?? []) as unknown as Array<Record<string, unknown>>;
     videosRaw = (result.videos?.contents ?? []) as unknown as Array<Record<string, unknown>>;
     albumsRaw = (result.albums?.contents ?? []) as unknown as Array<Record<string, unknown>>;
     artistsRaw = (result.artists?.contents ?? []) as unknown as Array<Record<string, unknown>>;
   }
 
-  const payload: SearchResultsData = {
+  const normalizedSongs = dedupeTracks(
+    songsRaw
+      .map((i) => normalizeTrack(i, 'song'))
+      .filter((x): x is MusicTrack => Boolean(x))
+  );
+  const normalizedVideos = dedupeTracks(
+    videosRaw
+      .map((i) => normalizeTrack(i, 'video'))
+      .filter((x): x is MusicTrack => Boolean(x))
+  );
+
+  return {
     query: rawQuery,
     filter,
-    songs: dedupeTracks(
-      songsRaw
-        .map((i) => normalizeTrack(i, 'song'))
-        .filter((x): x is MusicTrack => Boolean(x))
-    ).slice(0, filter === 'all' ? 12 : 24),
-    videos: dedupeTracks(
-      videosRaw
-        .map((i) => normalizeTrack(i, 'video'))
-        .filter((x): x is MusicTrack => Boolean(x))
-    ).slice(0, filter === 'all' ? 6 : 18),
+    songs: rankByQueryRelevance(normalizedSongs, rawQuery).slice(0, filter === 'all' ? 20 : 30),
+    videos: rankByQueryRelevance(normalizedVideos, rawQuery).slice(0, filter === 'all' ? 10 : 20),
     albums: albumsRaw
       .map((i) => normalizeAlbum(i))
       .filter((x): x is MusicAlbum => Boolean(x))
-      .slice(0, filter === 'all' ? 8 : 16),
+      .slice(0, filter === 'all' ? 12 : 18),
     artists: artistsRaw
       .map((i) => normalizeArtist(i))
       .filter((x): x is MusicArtist => Boolean(x))
-      .slice(0, filter === 'all' ? 6 : 12),
+      .slice(0, filter === 'all' ? 8 : 14),
     source: 'innertube',
   };
+}
 
-  apiCache.set(cacheKey, payload, 2 * 60 * 1000, 10 * 60 * 1000);
-  return payload;
+const inflightSearches = new Map<string, Promise<SearchResultsData>>();
+
+export async function searchCatalog(
+  rawQuery: string,
+  filter: SearchFilter
+): Promise<SearchResultsData> {
+  const cacheKey = `search:${filter}:${rawQuery.toLowerCase()}`;
+  const fresh = apiCache.getFresh<SearchResultsData>(cacheKey);
+  if (fresh) return fresh;
+
+  const stale = apiCache.getStale<SearchResultsData>(cacheKey);
+  if (stale) {
+    if (!inflightSearches.has(cacheKey)) {
+      const p = computeSearchCatalog(rawQuery, filter)
+        .then((payload) => {
+          apiCache.set(cacheKey, payload, 3 * 60 * 1000, 15 * 60 * 1000);
+          return payload;
+        })
+        .catch(() => stale)
+        .finally(() => inflightSearches.delete(cacheKey));
+      inflightSearches.set(cacheKey, p);
+    }
+    return stale;
+  }
+
+  const existing = inflightSearches.get(cacheKey);
+  if (existing) return existing;
+
+  const pending = computeSearchCatalog(rawQuery, filter)
+    .then((payload) => {
+      apiCache.set(cacheKey, payload, 3 * 60 * 1000, 15 * 60 * 1000);
+      return payload;
+    })
+    .finally(() => inflightSearches.delete(cacheKey));
+  inflightSearches.set(cacheKey, pending);
+  return pending;
 }
 
 export async function fetchSuggestions(rawQuery: string): Promise<string[]> {
@@ -475,8 +547,7 @@ export async function fetchSuggestions(rawQuery: string): Promise<string[]> {
   const cached = apiCache.getFresh<string[]>(cacheKey);
   if (cached) return cached;
 
-  const yt = await getInnerTube();
-  const sections = await yt.music.getSearchSuggestions(rawQuery);
+  const sections = await withInnerTubeRetry((yt) => yt.music.getSearchSuggestions(rawQuery));
   const list: string[] = [];
   if (Array.isArray(sections)) {
     for (const sec of sections as unknown as Array<Record<string, unknown>>) {
@@ -484,21 +555,40 @@ export async function fetchSuggestions(rawQuery: string): Promise<string[]> {
       for (const item of contents as Array<Record<string, unknown>>) {
         const text = extractText(item.suggestion) || extractText(item.title);
         if (text && !list.includes(text)) list.push(text);
-        if (list.length >= 7) break;
+        if (list.length >= 8) break;
       }
     }
   }
-  apiCache.set(cacheKey, list, 2 * 60 * 1000, 10 * 60 * 1000);
+  apiCache.set(cacheKey, list, 3 * 60 * 1000, 15 * 60 * 1000);
   return list;
 }
 
 export async function fetchUpNext(videoId: string): Promise<MusicTrack[]> {
   const cacheKey = `upnext:${videoId}`;
-  const cached = apiCache.getFresh<MusicTrack[]>(cacheKey);
-  if (cached) return cached;
+  const fresh = apiCache.getFresh<MusicTrack[]>(cacheKey);
+  if (fresh) return fresh;
 
-  const yt = await getInnerTube();
-  const upNext = await yt.music.getUpNext(videoId);
+  const stale = apiCache.getStale<MusicTrack[]>(cacheKey);
+  if (stale) {
+    withInnerTubeRetry((yt) => yt.music.getUpNext(videoId))
+      .then((upNext) => {
+        const contents = Array.isArray(upNext?.contents)
+          ? (upNext.contents as unknown as Array<Record<string, unknown>>)
+          : [];
+        const tracks = dedupeTracks(
+          contents
+            .map((item) => normalizeTrack(item, 'song'))
+            .filter((x): x is MusicTrack => Boolean(x))
+        ).slice(0, 25);
+        if (tracks.length > 0) {
+          apiCache.set(cacheKey, tracks, 8 * 60 * 1000, 30 * 60 * 1000);
+        }
+      })
+      .catch(() => undefined);
+    return stale;
+  }
+
+  const upNext = await withInnerTubeRetry((yt) => yt.music.getUpNext(videoId));
   const contents = Array.isArray(upNext?.contents)
     ? (upNext.contents as unknown as Array<Record<string, unknown>>)
     : [];
@@ -507,9 +597,9 @@ export async function fetchUpNext(videoId: string): Promise<MusicTrack[]> {
     contents
       .map((item) => normalizeTrack(item, 'song'))
       .filter((x): x is MusicTrack => Boolean(x))
-  ).slice(0, 20);
+  ).slice(0, 25);
 
-  apiCache.set(cacheKey, tracks, 5 * 60 * 1000, 20 * 60 * 1000);
+  apiCache.set(cacheKey, tracks, 8 * 60 * 1000, 30 * 60 * 1000);
   return tracks;
 }
 
@@ -520,13 +610,9 @@ async function fetchLrcLibLyrics(params: {
 }): Promise<LyricsData | null> {
   const { title, artist, duration } = params;
   if (!title) return null;
-  const cleanTitle =
-    title
-      .replace(/\s*\((?:official|audio|video|lyric|music video|feat\.|ft\.|remaster|from)[^)]*\)/gi, '')
-      .trim() || title;
-  const rawArtist = artist.split(/[,&]|feat\./i)[0]?.trim() || '';
-  const primaryArtist = /^unknown artist$/i.test(rawArtist) ? '' : rawArtist;
-  const headers = { 'User-Agent': 'ClairMusicPlayer/1.0' };
+  const { cleanTitle, primaryArtist } = cleanLyricsQuery(title, artist);
+  if (!cleanTitle) return null;
+  const headers = { 'User-Agent': 'LyraMusicPlayer/1.0' };
 
   const pickBest = (item: Record<string, unknown> | null): LyricsData | null => {
     if (!item) return null;
@@ -542,9 +628,29 @@ async function fetchLrcLibLyrics(params: {
     return {
       lyrics: plain,
       syncedLyrics: synced,
-      source: 'Synced lyrics via LRCLIB',
+      source: synced ? 'Synced lyrics via LRCLIB' : 'Lyrics via LRCLIB',
     };
   };
+
+  const selectBestFromList = (list: Array<Record<string, unknown>>): LyricsData | null => {
+    if (!Array.isArray(list) || list.length === 0) return null;
+    const syncedMatch =
+      list.find((item) => {
+        if (typeof item.syncedLyrics !== 'string' || !item.syncedLyrics.trim()) {
+          return false;
+        }
+        if (duration > 10 && typeof item.duration === 'number') {
+          return Math.abs(item.duration - duration) <= 10;
+        }
+        return true;
+      }) ||
+      list.find((item) => typeof item.syncedLyrics === 'string' && item.syncedLyrics.trim()) ||
+      list.find((item) => typeof item.plainLyrics === 'string' && item.plainLyrics.trim()) ||
+      list[0];
+    return pickBest(syncedMatch);
+  };
+
+  let plainFallback: LyricsData | null = null;
 
   try {
     const getUrl = new URL('https://lrclib.net/api/get');
@@ -562,6 +668,7 @@ async function fetchLrcLibLyrics(params: {
       const json = (await getRes.json()) as Record<string, unknown>;
       const direct = pickBest(json);
       if (direct?.syncedLyrics) return direct;
+      if (direct) plainFallback = direct;
     }
   } catch {
     // Fall through to LRCLIB search
@@ -578,28 +685,34 @@ async function fetchLrcLibLyrics(params: {
     });
     if (searchRes.ok) {
       const list = (await searchRes.json()) as Array<Record<string, unknown>>;
-      if (Array.isArray(list) && list.length > 0) {
-        const syncedMatch =
-          list.find((item) => {
-            if (typeof item.syncedLyrics !== 'string' || !item.syncedLyrics.trim()) {
-              return false;
-            }
-            if (duration > 10 && typeof item.duration === 'number') {
-              return Math.abs(item.duration - duration) <= 8;
-            }
-            return true;
-          }) ||
-          list.find(
-            (item) => typeof item.syncedLyrics === 'string' && item.syncedLyrics.trim()
-          ) ||
-          list[0];
-        return pickBest(syncedMatch);
-      }
+      const picked = selectBestFromList(list);
+      if (picked?.syncedLyrics) return picked;
+      if (picked && !plainFallback) plainFallback = picked;
     }
   } catch {
-    // Ignore and fall back to InnerTube
+    // Fall through to broad q= search
   }
-  return null;
+
+  // Broad fallback when artist was missing or a record label
+  try {
+    const qUrl = new URL('https://lrclib.net/api/search');
+    qUrl.searchParams.set('q', primaryArtist ? `${cleanTitle} ${primaryArtist}` : cleanTitle);
+
+    const qRes = await fetch(qUrl.toString(), {
+      headers,
+      signal: AbortSignal.timeout(3500),
+    });
+    if (qRes.ok) {
+      const list = (await qRes.json()) as Array<Record<string, unknown>>;
+      const picked = selectBestFromList(list);
+      if (picked?.syncedLyrics) return picked;
+      if (picked && !plainFallback) plainFallback = picked;
+    }
+  } catch {
+    // Ignore and return fallback
+  }
+
+  return plainFallback;
 }
 
 export async function fetchLyrics(params: {
@@ -609,23 +722,37 @@ export async function fetchLyrics(params: {
   duration: number;
 }): Promise<LyricsData> {
   const { videoId, title, artist, duration } = params;
-  const cacheKey = `lyrics:${videoId}:${title.toLowerCase()}`;
+  const cacheKey = `lyrics:v2:${videoId}:${title.toLowerCase()}`;
   const cached = apiCache.getFresh<LyricsData>(cacheKey);
   if (cached) return cached;
 
   const lrcResult = title ? await fetchLrcLibLyrics({ title, artist, duration }) : null;
-  if (lrcResult && (lrcResult.syncedLyrics || lrcResult.lyrics)) {
+  if (lrcResult?.syncedLyrics) {
     apiCache.set(cacheKey, lrcResult, 15 * 60 * 1000, 60 * 60 * 1000);
     return lrcResult;
   }
 
-  const yt = await getInnerTube();
-  const data = await yt.music.getLyrics(videoId);
-  const rawLyrics = data?.description?.text?.trim() || null;
-  const footer = data?.footer?.text?.trim() || undefined;
-  const payload: LyricsData = { lyrics: rawLyrics, syncedLyrics: null, source: footer };
-  apiCache.set(cacheKey, payload, 10 * 60 * 1000, 30 * 60 * 1000);
-  return payload;
+  try {
+    const yt = await getInnerTube();
+    const data = await yt.music.getLyrics(videoId);
+    const rawLyrics = data?.description?.text?.trim() || null;
+    const footer = data?.footer?.text?.trim() || undefined;
+    if (rawLyrics) {
+      const payload: LyricsData = {
+        lyrics: rawLyrics,
+        syncedLyrics: null,
+        source: footer || lrcResult?.source,
+      };
+      apiCache.set(cacheKey, payload, 10 * 60 * 1000, 30 * 60 * 1000);
+      return payload;
+    }
+  } catch {
+    // Fall back to LRCLIB plain lyrics if available
+  }
+
+  const fallbackPayload: LyricsData = lrcResult || { lyrics: null, syncedLyrics: null };
+  apiCache.set(cacheKey, fallbackPayload, 10 * 60 * 1000, 30 * 60 * 1000);
+  return fallbackPayload;
 }
 
 export async function fetchAlbumDetail(browseId: string): Promise<AlbumDetailData> {
@@ -633,8 +760,7 @@ export async function fetchAlbumDetail(browseId: string): Promise<AlbumDetailDat
   const cached = apiCache.getFresh<AlbumDetailData>(cacheKey);
   if (cached) return cached;
 
-  const yt = await getInnerTube();
-  const album = await yt.music.getAlbum(browseId);
+  const album = await withInnerTubeRetry((yt) => yt.music.getAlbum(browseId));
   const header = (album?.header ?? {}) as Record<string, unknown>;
   const title = extractText(header.title) || 'Album';
   const subtitle = extractText(header.subtitle);

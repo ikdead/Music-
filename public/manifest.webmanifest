@@ -1,13 +1,13 @@
 {
   "id": "/",
-  "name": "Clair — Liquid Glass Music Player",
-  "short_name": "Clair",
-  "description": "A clean liquid-glass music player powered by YouTube Music with synced lyrics, Media Session controls, and background playback support.",
+  "name": "Lyra — Music Player",
+  "short_name": "Lyra",
+  "description": "A clean liquid-glass music player powered by YouTube Music with synced lyrics, Media Session controls, background playback, audio effects, and playlist sharing.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "theme_color": "#eef1f5",
+  "theme_color": "#09090b",
   "background_color": "#eef1f5",
   "categories": ["music", "entertainment"],
   "icons": [

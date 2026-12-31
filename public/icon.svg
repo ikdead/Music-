@@ -1,19 +1,30 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#f8fafc" />
-      <stop offset="50%" stop-color="#e2e8f0" />
-      <stop offset="100%" stop-color="#cbd5e1" />
+    <linearGradient id="lyra-obsidian" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#050507" />
+      <stop offset="52%" stop-color="#141418" />
+      <stop offset="100%" stop-color="#2a2a30" />
     </linearGradient>
-    <radialGradient id="lens" cx="38%" cy="32%" r="65%">
-      <stop offset="0%" stop-color="#0f172a" stop-opacity="0.92" />
-      <stop offset="100%" stop-color="#020617" stop-opacity="1" />
+    <radialGradient id="lyra-mist" cx="50%" cy="22%" r="68%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.18" />
+      <stop offset="55%" stop-color="#9ca3af" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
     </radialGradient>
+    <linearGradient id="lyra-mark" x1="150" y1="120" x2="362" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.96" />
+      <stop offset="55%" stop-color="#d4d4d8" stop-opacity="0.82" />
+      <stop offset="100%" stop-color="#71717a" stop-opacity="0.48" />
+    </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)" />
-  <circle cx="256" cy="256" r="144" fill="url(#lens)" />
-  <circle cx="256" cy="256" r="143" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2" />
-  <rect x="190" y="216" width="22" height="80" rx="11" fill="#ffffff" />
-  <rect x="245" y="168" width="22" height="176" rx="11" fill="#ffffff" />
-  <rect x="300" y="200" width="22" height="112" rx="11" fill="#ffffff" />
+  <rect width="512" height="512" rx="116" fill="url(#lyra-obsidian)" />
+  <rect width="512" height="512" rx="116" fill="url(#lyra-mist)" />
+  <rect x="6" y="6" width="500" height="500" rx="110" stroke="#ffffff" stroke-opacity="0.14" stroke-width="2" />
+  <!-- Minimalist faded Lyra waveform emblem -->
+  <path
+    d="M174 148C174 139.163 181.163 132 190 132H204C212.837 132 220 139.163 220 148V316C220 324.837 227.163 332 236 332H324C332.837 332 340 339.163 340 348V364C340 372.837 332.837 380 324 380H190C181.163 380 174 372.837 174 364V148Z"
+    fill="url(#lyra-mark)"
+  />
+  <rect x="256" y="168" width="24" height="122" rx="12" fill="url(#lyra-mark)" fill-opacity="0.85" />
+  <rect x="298" y="204" width="24" height="86" rx="12" fill="url(#lyra-mark)" fill-opacity="0.58" />
+  <rect x="340" y="232" width="24" height="58" rx="12" fill="url(#lyra-mark)" fill-opacity="0.34" />
 </svg>

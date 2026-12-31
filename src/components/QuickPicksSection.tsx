@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { Play, Heart, Shuffle } from 'lucide-react';
+import { Play, Heart, Shuffle, MoreVertical } from 'lucide-react';
 import type { MusicTrack } from '../types/music';
 import { SmartArtwork } from './SmartArtwork';
 import { LiquidSurface } from './LiquidSurface';
@@ -11,6 +11,7 @@ interface QuickPicksSectionProps {
   likedIds: Set<string>;
   onPlayTrack: (track: MusicTrack, queue: MusicTrack[]) => void;
   onToggleLike: (track: MusicTrack) => void;
+  onOpenMenu?: (track: MusicTrack) => void;
   onPlayAll: () => void;
   onShufflePlay: () => void;
 }
@@ -26,6 +27,7 @@ export function QuickPicksSection({
   likedIds,
   onPlayTrack,
   onToggleLike,
+  onOpenMenu,
   onPlayAll,
   onShufflePlay,
 }: QuickPicksSectionProps) {
@@ -144,19 +146,32 @@ export function QuickPicksSection({
                       </div>
                     </button>
 
-                    <motion.button
-                      whileTap={{ scale: 0.82 }}
-                      type="button"
-                      onClick={() => onToggleLike(track)}
-                      className="relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-900/6 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
-                      aria-label={isLiked ? `Unlike ${track.title}` : `Like ${track.title}`}
-                    >
-                      <Heart
-                        className={`h-4 w-4 ${
-                          isLiked ? 'fill-rose-600 text-rose-600 dark:fill-rose-400 dark:text-rose-400' : ''
-                        }`}
-                      />
-                    </motion.button>
+                    <div className="relative z-10 flex shrink-0 items-center">
+                      <motion.button
+                        whileTap={{ scale: 0.82 }}
+                        type="button"
+                        onClick={() => onToggleLike(track)}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-900/6 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
+                        aria-label={isLiked ? `Unlike ${track.title}` : `Like ${track.title}`}
+                      >
+                        <Heart
+                          className={`h-4 w-4 ${
+                            isLiked ? 'fill-rose-600 text-rose-600 dark:fill-rose-400 dark:text-rose-400' : ''
+                          }`}
+                        />
+                      </motion.button>
+                      {onOpenMenu && (
+                        <motion.button
+                          whileTap={{ scale: 0.82 }}
+                          type="button"
+                          onClick={() => onOpenMenu(track)}
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-900/6 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
+                          aria-label={`More options for ${track.title}`}
+                        >
+                          <MoreVertical className="h-4 w-4" />
+                        </motion.button>
+                      )}
+                    </div>
                   </LiquidSurface>
                 </motion.div>
               );

@@ -10,6 +10,7 @@ const ALLOWED_ARTWORK_HOSTS: ReadonlySet<string> = new Set([
   'i.ytimg.com',
   'i9.ytimg.com',
   'img.youtube.com',
+  'avatars.githubusercontent.com',
 ]);
 
 /**

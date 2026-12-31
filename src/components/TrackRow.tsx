@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { Heart, Play, Plus } from 'lucide-react';
+import { Heart, Play, Plus, MoreVertical } from 'lucide-react';
 import type { MusicTrack } from '../types/music';
 import { SmartArtwork } from './SmartArtwork';
 import { LiquidSurface } from './LiquidSurface';
@@ -13,6 +13,7 @@ interface TrackRowProps {
   onPlay: () => void;
   onToggleLike: () => void;
   onAddToPlaylist: () => void;
+  onOpenMenu?: () => void;
 }
 
 export function TrackRow({
@@ -24,6 +25,7 @@ export function TrackRow({
   onPlay,
   onToggleLike,
   onAddToPlaylist,
+  onOpenMenu,
 }: TrackRowProps) {
   return (
     <motion.div
@@ -130,6 +132,17 @@ export function TrackRow({
               }`}
             />
           </motion.button>
+          {onOpenMenu && (
+            <motion.button
+              whileTap={{ scale: 0.84 }}
+              type="button"
+              onClick={onOpenMenu}
+              className="flex h-10 w-10 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-900/6 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
+              aria-label={`More options for ${track.title}`}
+            >
+              <MoreVertical className="h-4 w-4" />
+            </motion.button>
+          )}
         </div>
       </LiquidSurface>
     </motion.div>

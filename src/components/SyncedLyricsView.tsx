@@ -45,12 +45,17 @@ export function SyncedLyricsView({
 
   // Smoothly auto-center active line when playback advances
   useEffect(() => {
-    if (!hasSynced || activeIndex < 0 || userScrolling) return;
+    if (!hasSynced || userScrolling) return;
     const container = containerRef.current;
+    if (!container) return;
+    if (activeIndex < 0) {
+      container.scrollTo({ top: 0, behavior: 'auto' });
+      return;
+    }
     const lineEl = lineRefs.current[activeIndex];
-    if (!container || !lineEl) return;
+    if (!lineEl) return;
 
-    const targetTop = lineEl.offsetTop - container.clientHeight * 0.36 + lineEl.clientHeight / 2;
+    const targetTop = lineEl.offsetTop - container.clientHeight * 0.28 + lineEl.clientHeight / 2;
     container.scrollTo({
       top: Math.max(0, targetTop),
       behavior: 'smooth',
@@ -73,7 +78,7 @@ export function SyncedLyricsView({
 
   if (loading) {
     return (
-      <div className="space-y-4 py-6">
+      <div className="space-y-4 py-3">
         {[74, 92, 62, 86, 68, 82].map((w, idx) => (
           <div
             key={idx}
@@ -87,24 +92,26 @@ export function SyncedLyricsView({
 
   if (hasSynced) {
     return (
-      <div className="relative h-full">
-        {/* Soft optical fade mask at top and bottom edges */}
+      <div className="relative h-full min-h-0">
+        {/* Bottom-only fade so upper lyric lines are never clipped or hidden */}
         <div
           ref={containerRef}
           onWheel={handleManualScroll}
           onTouchMove={handleManualScroll}
-          className="clean-scroll h-full overflow-y-auto px-1 pb-28 pt-10"
+          data-testid="lyrics-scroll-container"
+          className="clean-scroll relative h-full overflow-y-auto overscroll-contain px-1 pb-24 pt-2"
           style={{
-            maskImage: 'linear-gradient(to bottom, transparent 0%, black 12%, black 82%, transparent 100%)',
+            maskImage: 'linear-gradient(to bottom, black 0%, black 88%, transparent 100%)',
             WebkitMaskImage:
-              'linear-gradient(to bottom, transparent 0%, black 12%, black 82%, transparent 100%)',
+              'linear-gradient(to bottom, black 0%, black 88%, transparent 100%)',
           }}
         >
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             {lines.map((line, idx) => {
               const isActive = idx === activeIndex;
               const isPast = activeIndex >= 0 && idx < activeIndex;
-              const distance = activeIndex >= 0 ? Math.abs(idx - activeIndex) : Math.min(idx, 3);
+              const isIntro = activeIndex < 0;
+              const distance = activeIndex >= 0 ? Math.abs(idx - activeIndex) : idx;
               const progress = isActive
                 ? getLyricLineProgress(lines, idx, currentTime, duration)
                 : isPast
@@ -123,7 +130,7 @@ export function SyncedLyricsView({
                         key={dot}
                         animate={{
                           scale: isActive && isPlaying ? [0.75, 1.25, 0.75] : 0.75,
-                          opacity: isActive ? [0.35, 0.9, 0.35] : 0.18,
+                          opacity: isActive ? [0.35, 0.9, 0.35] : 0.22,
                         }}
                         transition={{
                           repeat: isActive && isPlaying ? Infinity : 0,
@@ -137,16 +144,21 @@ export function SyncedLyricsView({
                 );
               }
 
-              const blurPx = userScrolling || isActive ? 0 : Math.min(1.6, distance * 0.45);
+              const blurPx =
+                userScrolling || isActive || isIntro || idx <= 1
+                  ? 0
+                  : Math.min(0.85, distance * 0.25);
               const targetOpacity = userScrolling
                 ? isActive
                   ? 1
-                  : 0.65
-                : isActive
-                  ? 1
-                  : isPast
-                    ? Math.max(0.24, 0.52 - distance * 0.08)
-                    : Math.max(0.22, 0.56 - distance * 0.09);
+                  : 0.78
+                : isIntro
+                  ? Math.max(0.58, 0.96 - idx * 0.08)
+                  : isActive
+                    ? 1
+                    : isPast
+                      ? Math.max(0.4, 0.68 - distance * 0.07)
+                      : Math.max(0.38, 0.74 - distance * 0.08);
 
               return (
                 <motion.button
@@ -155,14 +167,14 @@ export function SyncedLyricsView({
                     lineRefs.current[idx] = el;
                   }}
                   type="button"
-                  whileTap={{ scale: 0.98 }}
+                  whileTap={{ scale: 0.985 }}
                   onClick={() => {
                     setUserScrolling(false);
                     onSeek(line.time);
                   }}
                   animate={{
                     opacity: targetOpacity,
-                    scale: isActive ? 1.02 : 0.97,
+                    scale: isActive ? 1.02 : 0.99,
                     y: isActive ? -1 : 0,
                   }}
                   transition={{
@@ -176,12 +188,12 @@ export function SyncedLyricsView({
                   }}
                   aria-current={isActive ? 'true' : undefined}
                 >
-                  {/* Base ghost text + GPU-composited ink sweep overlay */}
-                  <span className="relative block font-display text-[22px] font-semibold leading-[1.32] tracking-tight md:text-[26px]">
+                  {/* Base text + GPU-composited ink sweep overlay */}
+                  <span className="relative block font-display text-[21px] font-semibold leading-[1.35] tracking-tight md:text-[25px]">
                     <span
                       className={
                         isActive
-                          ? 'text-slate-900/28 dark:text-white/28'
+                          ? 'text-slate-900/35 dark:text-white/35'
                           : 'text-slate-900 dark:text-white'
                       }
                     >
@@ -205,7 +217,7 @@ export function SyncedLyricsView({
           </div>
 
           {source && (
-            <p className="mt-10 px-2 text-[12px] text-slate-500 dark:text-slate-400">{source}</p>
+            <p className="mt-8 px-2 text-[12px] text-slate-500 dark:text-slate-400">{source}</p>
           )}
         </div>
 
@@ -232,8 +244,11 @@ export function SyncedLyricsView({
 
   if (plainLyrics) {
     return (
-      <div className="clean-scroll h-full overflow-y-auto px-2 py-3">
-        <div className="whitespace-pre-line font-display text-lg font-medium leading-relaxed text-slate-800 dark:text-slate-100 md:text-xl">
+      <div
+        data-testid="lyrics-scroll-container"
+        className="clean-scroll h-full min-h-0 overflow-y-auto overscroll-contain px-2 pb-16 pt-2"
+      >
+        <div className="whitespace-pre-line font-display text-[18px] font-medium leading-relaxed text-slate-900 dark:text-slate-100 md:text-[20px]">
           {plainLyrics}
         </div>
         {source && (

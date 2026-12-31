@@ -91,7 +91,7 @@ export function MobileLiquidNav({ items, activeTab, onSelect }: MobileLiquidNavP
       initial={{ y: 42, opacity: 0, scale: 0.94 }}
       animate={{ y: 0, opacity: 1, scale: 1 }}
       transition={{ type: 'spring', stiffness: 360, damping: 28, mass: 0.9 }}
-      className="fixed bottom-3 left-4 right-4 z-30 mx-auto max-w-[356px] select-none touch-none md:hidden"
+      className="fixed bottom-3 left-2.5 right-2.5 z-30 mx-auto max-w-[376px] select-none touch-none md:hidden"
       aria-label="Mobile navigation"
     >
       <LiquidSurface className="liquid-glass-strong rounded-full p-1.5 shadow-[0_14px_34px_-10px_rgba(15,23,42,0.18)] dark:shadow-[0_16px_38px_-10px_rgba(0,0,0,0.55)]">
@@ -133,7 +133,7 @@ export function MobileLiquidNav({ items, activeTab, onSelect }: MobileLiquidNavP
                 transition={{ type: 'spring', stiffness: 460, damping: 24 }}
                 onClick={() => onSelect(item.id)}
                 aria-current={isRouteCurrent ? 'page' : undefined}
-                className={`relative z-10 flex h-full flex-col items-center justify-center gap-0.5 rounded-full text-[10px] font-medium tracking-tight transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 dark:focus-visible:outline-white ${
+                className={`relative z-10 flex h-full flex-col items-center justify-center gap-0.5 overflow-hidden rounded-full px-0.5 text-[10px] font-medium tracking-tight transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 dark:focus-visible:outline-white ${
                   isActive
                     ? 'text-slate-950 dark:text-white'
                     : 'text-slate-600 dark:text-slate-400'
@@ -148,7 +148,7 @@ export function MobileLiquidNav({ items, activeTab, onSelect }: MobileLiquidNavP
                   className="flex items-center justify-center"
                 >
                   <item.icon
-                    className={`h-[19px] w-[19px] ${isActive ? 'stroke-[2.25]' : 'stroke-[1.75]'}`}
+                    className={`h-[18px] w-[18px] ${isActive ? 'stroke-[2.25]' : 'stroke-[1.75]'}`}
                     aria-hidden="true"
                   />
                 </motion.span>
@@ -158,7 +158,7 @@ export function MobileLiquidNav({ items, activeTab, onSelect }: MobileLiquidNavP
                     y: isActive ? -0.5 : 0,
                   }}
                   transition={{ duration: 0.18 }}
-                  className="leading-none"
+                  className="max-w-full truncate px-0.5 leading-none"
                 >
                   {item.label}
                 </motion.span>

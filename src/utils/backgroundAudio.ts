@@ -113,11 +113,16 @@ export function shouldAutoRecoverBackgroundPlayback({
   playerState,
   isHidden,
   recoveryAttempts,
-  maxAttempts = 2,
+  maxAttempts = 6,
 }: BackgroundRecoveryInput): boolean {
   if (!wantedPlaying || !isHidden) return false;
   if (recoveryAttempts >= maxAttempts) return false;
   return playerState === 2 || playerState === 5;
+}
+
+export function getRecoveryDelayMs(attempt: number): number {
+  const schedule = [250, 600, 1200, 2000, 3500, 5000];
+  return schedule[Math.max(0, Math.min(schedule.length - 1, attempt))];
 }
 
 /**

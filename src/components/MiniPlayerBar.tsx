@@ -10,6 +10,7 @@ import {
   VolumeX,
   ListMusic,
   Tv2,
+  MoreVertical,
 } from 'lucide-react';
 import type { MusicTrack } from '../types/music';
 import { formatTime } from '../utils/musicHelpers';
@@ -36,6 +37,7 @@ interface MiniPlayerBarProps {
   onToggleVideo: () => void;
   onExpand: () => void;
   onOpenQueue: () => void;
+  onOpenMenu?: () => void;
 }
 
 /**
@@ -64,6 +66,7 @@ export function MiniPlayerBar({
   onToggleVideo,
   onExpand,
   onOpenQueue,
+  onOpenMenu,
 }: MiniPlayerBarProps) {
   const safeDuration = duration > 0 ? duration : track.durationSeconds || 0;
   const progressPct = safeDuration > 0 ? Math.min(100, (currentTime / safeDuration) * 100) : 0;
@@ -331,11 +334,23 @@ export function MiniPlayerBar({
               whileTap={{ scale: 0.86 }}
               type="button"
               onClick={onNext}
-              className="flex h-9 w-9 items-center justify-center rounded-full text-slate-700 hover:bg-slate-900/6 dark:text-slate-300 dark:hover:bg-white/10 md:hidden"
+              className="flex h-10 w-10 items-center justify-center rounded-full text-slate-700 hover:bg-slate-900/6 dark:text-slate-300 dark:hover:bg-white/10 md:hidden"
               aria-label="Next track"
             >
-              <SkipForward className="h-4 w-4 fill-current" />
+              <SkipForward className="h-[18px] w-[18px] fill-current" />
             </motion.button>
+
+            {onOpenMenu && (
+              <motion.button
+                whileTap={{ scale: 0.86 }}
+                type="button"
+                onClick={onOpenMenu}
+                className="hidden h-9 w-9 items-center justify-center rounded-full text-slate-700 transition-colors hover:bg-slate-900/6 dark:text-slate-300 dark:hover:bg-white/10 md:flex"
+                aria-label={`More options for ${track.title}`}
+              >
+                <MoreVertical className="h-4 w-4" />
+              </motion.button>
+            )}
 
             <motion.button
               whileTap={{ scale: 0.88 }}

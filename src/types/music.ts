@@ -4,7 +4,29 @@ export type SearchFilter = 'all' | 'song' | 'video' | 'album' | 'artist';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
-export type NavTab = 'discover' | 'search' | 'library';
+export type NavTab = 'discover' | 'search' | 'library' | 'insights' | 'profile';
+
+export type LibraryTab = 'liked' | 'songs' | 'saved' | 'artists' | 'playlists' | 'history';
+
+export type AudioEffectPreset =
+  | 'off'
+  | '8d'
+  | '3d'
+  | 'bass'
+  | 'hall'
+  | 'vocal';
+
+export type AudioQuality = 'high' | 'standard' | 'auto';
+
+export type AppLanguage =
+  | 'en'
+  | 'hi'
+  | 'pa'
+  | 'es'
+  | 'fr'
+  | 'de'
+  | 'ar'
+  | 'ja';
 
 export interface MusicTrack {
   id: string;
@@ -21,6 +43,9 @@ export interface MusicTrack {
   kind: 'song' | 'video';
   views?: string;
   explicit?: boolean;
+  localUrl?: string;
+  isLocalFile?: boolean;
+  savedAt?: number;
 }
 
 export interface MusicAlbum {
@@ -91,4 +116,62 @@ export interface UserPlaylist {
   name: string;
   createdAt: number;
   tracks: MusicTrack[];
+  coverImage?: string;
+  description?: string;
+}
+
+export interface PlayEvent {
+  trackId: string;
+  title: string;
+  artist: string;
+  durationSeconds: number;
+  timestamp: number;
+}
+
+export interface AppSettings {
+  language: AppLanguage;
+  audioQuality: AudioQuality;
+  saveToLyraMusicFolder: boolean;
+  autoNext: boolean;
+  audioEffect: AudioEffectPreset;
+  effectSpeed: number;
+  playbackRate: number;
+}
+
+export interface SharedPlaylistPayload {
+  name: string;
+  description?: string;
+  coverImage?: string;
+  tracks: Array<{
+    id: string;
+    title: string;
+    artist: string;
+    duration?: string;
+    durationSeconds?: number;
+    thumbnail?: string;
+    kind?: 'song' | 'video';
+  }>;
+}
+
+export interface SharedInsightPayload {
+  totalMinutes: number;
+  totalPlays: number;
+  likedCount: number;
+  topArtists: Array<{ name: string; count: number }>;
+  topTracks: Array<{ title: string; artist: string; count: number }>;
+  peakLabel: string;
+}
+
+export interface LyraBackupData {
+  app: 'lyra';
+  version: number;
+  exportedAt: string;
+  likedTracks: MusicTrack[];
+  savedTracks: MusicTrack[];
+  recentTracks: MusicTrack[];
+  blockedTracks: MusicTrack[];
+  playlists: UserPlaylist[];
+  playHistory: PlayEvent[];
+  settings: Partial<AppSettings>;
+  darkMode?: boolean;
 }

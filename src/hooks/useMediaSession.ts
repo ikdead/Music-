@@ -6,7 +6,7 @@ import {
   syncBackgroundAudio,
 } from '../utils/backgroundAudio';
 
-const BASE_TITLE = 'Clair — Liquid Glass Music Player';
+const BASE_TITLE = 'Lyra — Liquid Glass Music Player';
 
 interface UseMediaSessionOptions {
   track: MusicTrack | null;
@@ -103,7 +103,7 @@ export function useMediaSession({
       return;
     }
     const prefix = isPlaying ? '▶ ' : '';
-    document.title = `${prefix}${track.title} · ${track.artist} — Clair`;
+    document.title = `${prefix}${track.title} · ${track.artist} — Lyra`;
     return () => {
       document.title = BASE_TITLE;
     };
@@ -123,7 +123,7 @@ export function useMediaSession({
       ms.metadata = new MediaMetadata({
         title: track.title,
         artist: track.artist,
-        album: track.album || 'Clair',
+        album: track.album || 'Lyra',
         artwork: buildArtworkList(track),
       });
     } catch {

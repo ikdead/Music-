@@ -269,3 +269,49 @@ export function getLyricLineProgress(
   return Math.max(0, Math.min(1, ratio));
 }
 
+const LABEL_ARTIST_PATTERN =
+  /^(t-series|tseries|sony music(?: india)?|zee music(?: company)?|yrf|yash raj films|tips(?: official)?|saregama|speed records|jass records|white hill music|vevo|universal music|warner music|atlantic records|columbia records|republic records|interscope records|def jam|monstercat|trap nation|ncs|nocopyrightsounds|unknown artist|various artists|topic)$/i;
+
+/**
+ * Normalizes noisy YouTube song/video titles and label-only artist strings for LRCLIB lookups.
+ */
+export function cleanLyricsQuery(
+  title: string,
+  artist: string
+): { cleanTitle: string; primaryArtist: string } {
+  let t = (title || '').trim();
+  if (t) {
+    // Drop trailing pipe sections (e.g. "Dilbar | Satyameva Jayate | Official Video")
+    t = t.split(/\s*\|\s*/)[0]?.trim() || t;
+    // Strip bracketed/parenthetical noise tags
+    t = t
+      .replace(
+        /\s*[([](?:official|audio|video|lyric|lyrical|music video|full song|full video|hd|4k|8d|slowed|reverb|sped up|feat\.|ft\.|prod\.|remaster|from|original|extended|radio edit|visualizer|mv|teaser|trailer)[^\])]*[\])]/gi,
+        ''
+      )
+      .replace(/\s*\([^)]*(?:feat\.|ft\.|from\s+"|official|video|audio|lyric|remaster|version)[^)]*\)/gi, '')
+      .replace(/\s*-\s*(?:official|lyric|lyrical|full\s+(?:song|video|audio)|music video|audio|video|from\s+).*$/i, '')
+      .replace(/\s+(?:feat\.|ft\.)\s+[^-–—([|]+$/i, '')
+      .trim();
+
+    // If title looks like "Song - Movie/Label", keep the song part when it has enough text
+    const dashParts = t.split(/\s+[-–—]\s+/);
+    if (dashParts.length > 1 && dashParts[0].trim().length >= 3) {
+      t = dashParts[0].trim();
+    }
+    t = t.replace(/^["'“”]+|["'“”]+$/g, '').trim();
+  }
+
+  const rawArtists = (artist || '')
+    .split(/[,&]|feat\.|ft\.|•|·/i)
+    .map((a) => a.replace(/\s*-\s*topic$/i, '').trim())
+    .filter(Boolean);
+
+  const primaryArtist =
+    rawArtists.find((candidate) => !LABEL_ARTIST_PATTERN.test(candidate)) || '';
+
+  return {
+    cleanTitle: t || (title || '').trim(),
+    primaryArtist,
+  };
+}

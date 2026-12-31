@@ -19,7 +19,14 @@ import {
   fetchUpNext,
   fetchLyrics,
   fetchAlbumDetail,
+  warmInnerTube,
 } from './server/ytmusicService.ts';
+import {
+  extractSpotifyPlaylistId,
+  importSpotifyPlaylist,
+  resolveTracksOnYouTubeMusic,
+  type ImportedSpotifyTrack,
+} from './server/spotifyService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -32,7 +39,7 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(securityHeaders);
-app.use(express.json({ limit: '64kb' }));
+app.use(express.json({ limit: '128kb' }));
 
 const apiRateLimiter = createRateLimiter({
   windowMs: 60 * 1000,
@@ -171,6 +178,41 @@ apiRouter.get('/ytmusic/album/:browseId', async (req: Request, res: Response) =>
   }
 });
 
+apiRouter.post('/spotify/import', async (req: Request, res: Response) => {
+  const body = (req.body || {}) as Record<string, unknown>;
+  const url = typeof body.url === 'string' ? body.url.trim() : '';
+  const offset = typeof body.offset === 'number' && Number.isFinite(body.offset) ? Math.floor(body.offset) : 0;
+  const batchSize = typeof body.batchSize === 'number' && Number.isFinite(body.batchSize) ? Math.floor(body.batchSize) : 40;
+  const rawList = Array.isArray(body.tracks) ? body.tracks : null;
+
+  if (rawList) {
+    const items: ImportedSpotifyTrack[] = rawList
+      .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object' && typeof (t as Record<string, unknown>).title === 'string'))
+      .slice(0, 80)
+      .map((t) => ({
+        title: String(t.title).slice(0, 140),
+        artist: typeof t.artist === 'string' ? t.artist.slice(0, 120) : '',
+      }));
+    const resolved = await resolveTracksOnYouTubeMusic(items, 80);
+    res.json(resolved);
+    return;
+  }
+
+  if (!extractSpotifyPlaylistId(url)) {
+    res.status(400).json({ error: 'Please provide a valid public Spotify playlist URL.' });
+    return;
+  }
+
+  try {
+    const data = await importSpotifyPlaylist(url, offset, batchSize);
+    res.json(data);
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Unable to import Spotify playlist.',
+    });
+  }
+});
+
 // Same-origin artwork proxy (allowlisted Google/YouTube CDNs only) for reliable Media Session lock-screen covers
 app.get('/api/artwork', artworkRateLimiter.middleware, async (req: Request, res: Response) => {
   const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
@@ -277,7 +319,8 @@ async function startServer() {
   }
 
   const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Clair music server running on http://localhost:${PORT}`);
+    console.log(`Lyra music server running on http://localhost:${PORT}`);
+    warmInnerTube();
   });
 
   const shutdown = () => {

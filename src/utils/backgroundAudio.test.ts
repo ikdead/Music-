@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildSilentWavDataUrl,
   clampResumeSeconds,
+  getRecoveryDelayMs,
   shouldAutoRecoverBackgroundPlayback,
   shouldSyncMediaPosition,
 } from './backgroundAudio.ts';
@@ -34,7 +35,7 @@ describe('backgroundAudio helpers', () => {
         wantedPlaying: true,
         playerState: 5,
         isHidden: true,
-        recoveryAttempts: 1,
+        recoveryAttempts: 5,
       }),
       true
     );
@@ -48,16 +49,20 @@ describe('backgroundAudio helpers', () => {
       }),
       false
     );
-    // Stops after max attempts
+    // Stops after max attempts (default 6)
     assert.equal(
       shouldAutoRecoverBackgroundPlayback({
         wantedPlaying: true,
         playerState: 2,
         isHidden: true,
-        recoveryAttempts: 2,
+        recoveryAttempts: 6,
       }),
       false
     );
+    // Escalating backoff stays bounded
+    assert.equal(getRecoveryDelayMs(0), 250);
+    assert.ok(getRecoveryDelayMs(3) > getRecoveryDelayMs(1));
+    assert.equal(getRecoveryDelayMs(99), 5000);
     // Never interferes when foregrounded or ended
     assert.equal(
       shouldAutoRecoverBackgroundPlayback({

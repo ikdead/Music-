@@ -5,6 +5,7 @@ export interface VercelRequestLike {
   url?: string;
   headers: Record<string, string | string[] | undefined>;
   query?: Record<string, string | string[] | undefined>;
+  body?: unknown;
 }
 
 export interface VercelResponseLike {
@@ -15,6 +16,7 @@ export interface VercelResponseLike {
 
 const apiLimiter = createRateLimiter({ windowMs: 60 * 1000, maxRequests: 140 });
 const artworkLimiter = createRateLimiter({ windowMs: 60 * 1000, maxRequests: 180 });
+const MAX_JSON_BODY_BYTES = 128 * 1024;
 
 export function applySecurityHeaders(res: VercelResponseLike): void {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -61,6 +63,47 @@ export function readQueryParam(req: VercelRequestLike, key: string): string {
     }
   }
   return '';
+}
+
+export async function readJsonBody(req: VercelRequestLike): Promise<Record<string, unknown>> {
+  const existing = req.body;
+  if (existing && typeof existing === 'object' && !Array.isArray(existing)) {
+    return existing as Record<string, unknown>;
+  }
+  if (typeof existing === 'string') {
+    if (existing.length > MAX_JSON_BODY_BYTES) return {};
+    try {
+      const parsed = JSON.parse(existing);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  const stream = req as unknown as AsyncIterable<Uint8Array | string>;
+  if (typeof stream?.[Symbol.asyncIterator] !== 'function') {
+    return {};
+  }
+
+  try {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for await (const chunk of stream) {
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk);
+      total += buf.byteLength;
+      if (total > MAX_JSON_BODY_BYTES) return {};
+      chunks.push(buf);
+    }
+    if (chunks.length === 0) return {};
+    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
 }
 
 export function sendJson(

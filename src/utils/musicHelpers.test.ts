@@ -12,6 +12,7 @@ import {
   parseLrcLyrics,
   getActiveLyricIndex,
   getLyricLineProgress,
+  cleanLyricsQuery,
 } from './musicHelpers';
 import type { MusicTrack } from '../types/music';
 
@@ -142,3 +143,21 @@ test('parses LRC timestamps and resolves active synced lyric line and progress',
   assert.equal(getLyricLineProgress(lines, 0, 20), 1);
 });
 
+test('cleans noisy YouTube video titles and skips record-label artists for lyrics', () => {
+  assert.deepEqual(
+    cleanLyricsQuery('Dilbar - Satyameva Jayate | Official Video', 'T-Series'),
+    { cleanTitle: 'Dilbar', primaryArtist: '' }
+  );
+  assert.deepEqual(
+    cleanLyricsQuery('Kesariya (From "Brahmastra")', 'Arijit Singh, Pritam'),
+    { cleanTitle: 'Kesariya', primaryArtist: 'Arijit Singh' }
+  );
+  assert.deepEqual(
+    cleanLyricsQuery('Blinding Lights [Official Audio] (Extended)', 'The Weeknd - Topic'),
+    { cleanTitle: 'Blinding Lights', primaryArtist: 'The Weeknd' }
+  );
+  assert.deepEqual(
+    cleanLyricsQuery('Sample Song (feat. Guest Artist)', 'Sony Music India, Real Artist'),
+    { cleanTitle: 'Sample Song', primaryArtist: 'Real Artist' }
+  );
+});
