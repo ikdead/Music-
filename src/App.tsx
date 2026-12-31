@@ -1969,6 +1969,7 @@ export default function App() {
           {/* INSIGHTS VIEW (Zero emoji, shareable deep link) */}
           {navTab === 'insights' && (
             <InsightsView
+              key="insights"
               playHistory={playHistory}
               likedCount={likedTracks.length}
               onShareUrl={copyOrShareUrl}
